@@ -15,5 +15,7 @@ data class Session(
     val endCapacity: Int?,
     val startTempC: Float,
     /** 会话类型：true=充电段，false=放电段 */
-    val charging: Boolean = false
+    val charging: Boolean = false,
+    /** 充满耗时（毫秒）：从充电开始到首次电量 100% 或充电电流为 0；未充满为空 */
+    val fullChargeDurationMs: Long? = null
 )

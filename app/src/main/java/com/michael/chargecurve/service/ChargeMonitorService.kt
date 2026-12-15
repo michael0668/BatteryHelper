@@ -35,6 +35,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.util.Locale
 
+/** 供电状态：充电中 / 已插电未充电（如达到充电上限停止充电） / 放电中 */
+enum class PowerMode { CHARGING, PLUGGED_IDLE, DISCHARGING }
+
 /**
  * 前台采集服务。以固定间隔通过 root 读取电池数据，写入数据库，
  * 并通过 companion 的 StateFlow 向界面暴露实时数据。
@@ -65,6 +68,10 @@ class ChargeMonitorService : Service() {
 
         private val _isCharging = MutableStateFlow(false)
         val isCharging: StateFlow<Boolean> = _isCharging
+
+        /** 充电器是否已连接（含达到充电上限停止充电的情况） */
+        private val _isPlugged = MutableStateFlow(false)
+        val isPlugged: StateFlow<Boolean> = _isPlugged
 
         private val _chargeReading = MutableStateFlow<BatteryReading?>(null)
         val chargeReading: StateFlow<BatteryReading?> = _chargeReading
@@ -105,7 +112,7 @@ class ChargeMonitorService : Service() {
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
     private val usageStatsManager by lazy { getSystemService(UsageStatsManager::class.java) }
     private var activeSessionId: Long? = null
-    private var previousCharging: Boolean? = null
+    private var previousMode: PowerMode? = null
     private var lastSampleTime = 0L
     private var lastThrottleTime = 0L
     private val appUsageSec = mutableMapOf<String, Long>()
@@ -166,26 +173,57 @@ class ChargeMonitorService : Service() {
     }
 
     private suspend fun handleReading(reading: BatteryReading) {
-        // 更新对应状态的实时读数与充电状态
+        val now = System.currentTimeMillis()
+        val mode = when {
+            reading.charging -> PowerMode.CHARGING
+            reading.plugged -> PowerMode.PLUGGED_IDLE
+            else -> PowerMode.DISCHARGING
+        }
+
+        // 更新对应状态的实时读数与充电/插电状态
         _isCharging.value = reading.charging
+        _isPlugged.value = reading.plugged
         if (reading.charging) _chargeReading.value = reading
         else _dischargeReading.value = reading
 
-        // 会话管理：充电、放电各为独立会话段。充电状态切换时结束旧会话并开启新会话。
-        val startedCharging = previousCharging == false && reading.charging
-        val stoppedCharging = previousCharging == true && !reading.charging
-        if (startedCharging || stoppedCharging) {
-            finishActiveSession()
+        // 状态切换：结束旧会话并按新状态重置统计
+        if (previousMode != mode) {
+            if (previousMode == PowerMode.CHARGING || previousMode == PowerMode.DISCHARGING) {
+                // 充电中→已插电未充电（达到上限/停止充电）时记录充满耗时
+                finishActiveSession(
+                    markFullCharge = previousMode == PowerMode.CHARGING && mode == PowerMode.PLUGGED_IDLE
+                )
+            }
+            when (mode) {
+                PowerMode.CHARGING -> {
+                    // 新充电段开始（含服务重启后正在充电），统计从零开始
+                    _chargeBuffer.value = emptyList()
+                    _chargeStats.value = ChargeStats(startTime = now)
+                }
+                PowerMode.DISCHARGING -> {
+                    _dischargeBuffer.value = emptyList()
+                    _dischargeStats.value = DischargeStats()
+                    appUsageSec.clear()
+                    _appUsage.value = emptyMap()
+                }
+                PowerMode.PLUGGED_IDLE -> Unit
+            }
+            // 新状态首条采样用采样间隔作为时长
+            lastSampleTime = 0L
         }
-        // 充电→放电转变时重置本次放电统计与前台应用统计
-        if (stoppedCharging) {
-            _dischargeStats.value = DischargeStats()
-            appUsageSec.clear()
-            _appUsage.value = emptyMap()
+        previousMode = mode
+
+        // 已插电·未充电（如达到充电上限）：不计入放电记录，不写采样，仅刷新通知
+        if (mode == PowerMode.PLUGGED_IDLE) {
+            lastSampleTime = now
+            updateNotificationThrottled(reading, now)
+            return
         }
+
+        // 会话管理：充电、放电各为独立会话段
         if (activeSessionId == null) {
             val session = Session(
-                startTime = System.currentTimeMillis(),
+                startTime = now,
                 endTime = null,
                 startCapacity = reading.capacity,
                 endCapacity = null,
@@ -198,7 +236,6 @@ class ChargeMonitorService : Service() {
 
         val sessionId = activeSessionId ?: return
 
-        val now = System.currentTimeMillis()
         val screenOn = powerManager.isInteractive
         // 本次采样代表的时长：距上次采样的时间差；首次采样用当前采样间隔
         val sampleInterval = if (screenOn) {
@@ -222,34 +259,42 @@ class ChargeMonitorService : Service() {
         )
         db.sampleDao().insert(sample)
 
-        // 按充电/放电分别维护曲线缓冲，状态切换时开启新一段
+        // 按充电/放电分别维护曲线缓冲与统计
         if (reading.charging) {
-            if (previousCharging == false || previousCharging == null) {
-                // 新充电段开始（含服务重启后正在充电），统计从零开始
-                _chargeBuffer.value = emptyList()
-                _chargeStats.value = ChargeStats(startTime = now)
-            }
             // 兜底：startTime 未设置时按已充时长反推开始时间
             if (_chargeStats.value.startTime == 0L) {
                 val elapsed = _chargeStats.value.screenOnMs + _chargeStats.value.screenOffMs
                 _chargeStats.value = _chargeStats.value.copy(startTime = now - elapsed)
             }
+            // 充到 100% 时记录充满耗时（首次，至少经过 1 秒）
+            val currentSession = _currentSession.value
+            if (currentSession != null &&
+                currentSession.charging &&
+                currentSession.fullChargeDurationMs == null &&
+                now - currentSession.startTime >= 1000 &&
+                reading.capacity >= 100
+            ) {
+                val updated = currentSession.copy(fullChargeDurationMs = now - currentSession.startTime)
+                _currentSession.value = updated
+                db.sessionDao().update(updated)
+            }
             _chargeBuffer.value = (_chargeBuffer.value + sample).takeLast(BUFFER_SIZE)
             updateChargeStats(reading, screenOn, dtMs)
         } else {
-            if (previousCharging == true) _dischargeBuffer.value = emptyList()
             _dischargeBuffer.value = (_dischargeBuffer.value + sample).takeLast(BUFFER_SIZE)
             updateDischargeStats(reading, screenOn, dtMs)
         }
 
-        previousCharging = reading.charging
+        updateNotificationThrottled(reading, now)
+    }
 
-        // 节流任务：每 10 秒刷新通知栏、采集前台应用（按真实时间计算，适配任意采样间隔）
+    /** 节流任务：每 10 秒刷新通知栏、采集前台应用（仅放电中采集，按真实时间计算） */
+    private suspend fun updateNotificationThrottled(reading: BatteryReading, now: Long) {
         if (lastThrottleTime == 0L) lastThrottleTime = now
         if (now - lastThrottleTime >= THROTTLE_INTERVAL_MS) {
             val elapsedSec = ((now - lastThrottleTime) / 1000).coerceAtLeast(1)
             lastThrottleTime = now
-            if (!reading.charging) {
+            if (!reading.charging && !reading.plugged) {
                 trackForegroundApp(elapsedSec)
             }
             updateNotification(reading)
@@ -270,7 +315,11 @@ class ChargeMonitorService : Service() {
     /** 更新前台通知，实时显示电量、功率、电流、温度 */
     private fun updateNotification(reading: BatteryReading) {
         val nm = getSystemService(NotificationManager::class.java)
-        val title = if (reading.charging) "充电中 ${reading.capacity}%" else "放电中 ${reading.capacity}%"
+        val title = when {
+            reading.charging -> "充电中 ${reading.capacity}%"
+            reading.plugged -> "已插电·未充电 ${reading.capacity}%"
+            else -> "放电中 ${reading.capacity}%"
+        }
         val text = String.format(
             Locale.US, "功率 %.1fW · 电流 %dmA · 温度 %.1f℃",
             reading.powerMw / 1000f, reading.currentMa, reading.tempC
@@ -360,15 +409,26 @@ class ChargeMonitorService : Service() {
         }
     }
 
-    private suspend fun finishActiveSession() {
+    /**
+     * 结束当前会话。
+     * @param markFullCharge 是否把结束时刻记为充满耗时（充电中进入"已插电未充电"时）
+     */
+    private suspend fun finishActiveSession(markFullCharge: Boolean = false) {
         val id = activeSessionId ?: return
         activeSessionId = null
         val session = db.sessionDao().getById(id) ?: return
         val last = db.sampleDao().getLast(id)
+        val now = System.currentTimeMillis()
+        val fullDuration = if (markFullCharge && session.charging && session.fullChargeDurationMs == null) {
+            (now - session.startTime).coerceAtLeast(0)
+        } else {
+            session.fullChargeDurationMs
+        }
         db.sessionDao().update(
             session.copy(
-                endTime = System.currentTimeMillis(),
-                endCapacity = last?.capacity ?: session.startCapacity
+                endTime = now,
+                endCapacity = last?.capacity ?: session.startCapacity,
+                fullChargeDurationMs = fullDuration
             )
         )
         _currentSession.value = null

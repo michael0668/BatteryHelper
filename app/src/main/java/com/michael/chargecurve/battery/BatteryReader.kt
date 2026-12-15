@@ -11,8 +11,11 @@ data class BatteryReading(
     val powerMw: Int,
     val tempC: Float,
     val capacity: Int,
+    /** 系统电池状态是否为充电中（status=Charging/Full） */
     val charging: Boolean,
-    val chargeFullMah: Int
+    val chargeFullMah: Int,
+    /** 充电器是否已连接（usb/wireless/ac online=1，含达到充电上限停止充电的情况） */
+    val plugged: Boolean
 )
 
 /**
@@ -29,11 +32,15 @@ object BatteryReader {
         val d = BATTERY_DIR
         val cmd = "read a < ${d}current_now; read b < ${d}voltage_now; read c < ${d}temp; " +
             "read e < ${d}capacity; read f < ${d}status; read g < ${d}charge_full; " +
-            "printf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n' \"\$a\" \"\$b\" \"\$c\" \"\$e\" \"\$f\" \"\$g\""
+            "read h < /sys/class/power_supply/usb/online; " +
+            "read i < /sys/class/power_supply/wireless/online; " +
+            "read j < /sys/class/power_supply/ac/online; " +
+            "[ -n \"\$h\" ] || h=0; [ -n \"\$i\" ] || i=0; [ -n \"\$j\" ] || j=0; " +
+            "printf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n' \"\$a\" \"\$b\" \"\$c\" \"\$e\" \"\$f\" \"\$g\" \"\$h\" \"\$i\" \"\$j\""
         val raw = runRoot(cmd) ?: return null
 
         val lines = raw.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (lines.size < 6) return null
+        if (lines.size < 9) return null
 
         val currentRaw = lines[0].toLongOrNull() ?: return null
         val voltageRaw = lines[1].toLongOrNull() ?: return null
@@ -41,6 +48,8 @@ object BatteryReader {
         val capacity = lines[3].toIntOrNull() ?: return null
         val status = lines[4]
         val chargeFullRaw = lines[5].toLongOrNull() ?: return null
+        // 充电器已连接：任一供电节点 online=1（达到充电上限停止充电时 status 为 Discharging 但 online 仍为 1）
+        val plugged = lines[6] == "1" || lines[7] == "1" || lines[8] == "1"
 
         // 单位自适应：不同厂商节点单位不一致
         // 电压：>100000 视为 µV，换算为 mV
@@ -68,7 +77,8 @@ object BatteryReader {
             tempC = tempC,
             capacity = capacity,
             charging = charging,
-            chargeFullMah = chargeFullMah
+            chargeFullMah = chargeFullMah,
+            plugged = plugged
         )
     }
 

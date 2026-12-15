@@ -53,7 +53,7 @@
                         android:layout_marginBottom="4dp"
                         android:textSize="14sp"
                         android:textStyle="bold" />
-                    <com.github.mikephil.charting.charts.LineChart
+                    <com.michael.chargecurve.ui.ChartLineChart
                         android:id="@+id/chartPower"
                         android:layout_width="match_parent"
                         android:layout_height="220dp" />
@@ -80,7 +80,7 @@
                         android:layout_marginBottom="4dp"
                         android:textSize="14sp"
                         android:textStyle="bold" />
-                    <com.github.mikephil.charting.charts.LineChart
+                    <com.michael.chargecurve.ui.ChartLineChart
                         android:id="@+id/chartVoltage"
                         android:layout_width="match_parent"
                         android:layout_height="220dp" />
@@ -107,7 +107,7 @@
                         android:layout_marginBottom="4dp"
                         android:textSize="14sp"
                         android:textStyle="bold" />
-                    <com.github.mikephil.charting.charts.LineChart
+                    <com.michael.chargecurve.ui.ChartLineChart
                         android:id="@+id/chartCurrent"
                         android:layout_width="match_parent"
                         android:layout_height="220dp" />
@@ -134,7 +134,7 @@
                         android:layout_marginBottom="4dp"
                         android:textSize="14sp"
                         android:textStyle="bold" />
-                    <com.github.mikephil.charting.charts.LineChart
+                    <com.michael.chargecurve.ui.ChartLineChart
                         android:id="@+id/chartTemp"
                         android:layout_width="match_parent"
                         android:layout_height="220dp" />
@@ -161,7 +161,7 @@
                         android:layout_marginBottom="4dp"
                         android:textSize="14sp"
                         android:textStyle="bold" />
-                    <com.github.mikephil.charting.charts.LineChart
+                    <com.michael.chargecurve.ui.ChartLineChart
                         android:id="@+id/chartCapacity"
                         android:layout_width="match_parent"
                         android:layout_height="220dp" />

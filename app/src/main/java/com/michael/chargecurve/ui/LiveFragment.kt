@@ -59,9 +59,20 @@ class LiveFragment : Fragment() {
             binding.dashEstimatedLayout.visibility = View.GONE
             binding.chargeStatsCard.visibility = View.VISIBLE
             viewLifecycleOwner.lifecycleScope.launch {
-                ChargeMonitorService.isCharging.collect { charging ->
-                    binding.statusHint.visibility = if (charging) View.GONE else View.VISIBLE
-                    if (!charging) binding.statusHint.text = "当前未充电，下方为上次充电统计"
+                combine(ChargeMonitorService.isCharging, ChargeMonitorService.isPlugged) { charging, plugged ->
+                    charging to plugged
+                }.collect { (charging, plugged) ->
+                    when {
+                        charging -> binding.statusHint.visibility = View.GONE
+                        plugged -> {
+                            binding.statusHint.visibility = View.VISIBLE
+                            binding.statusHint.text = "已插电·未充电（达到充电上限或暂停充电），下方为上次充电统计"
+                        }
+                        else -> {
+                            binding.statusHint.visibility = View.VISIBLE
+                            binding.statusHint.text = "当前未充电，下方为上次充电统计"
+                        }
+                    }
                 }
             }
             viewLifecycleOwner.lifecycleScope.launch {
@@ -91,6 +102,19 @@ class LiveFragment : Fragment() {
                             (stats.screenOnMs + stats.screenOffMs) / 1000,
                             stats.screenOnMah + stats.screenOffMah
                         )
+                    }
+                }
+            }
+            // 插电未充电（如达到充电上限）时提示，不计入放电统计
+            viewLifecycleOwner.lifecycleScope.launch {
+                combine(ChargeMonitorService.isCharging, ChargeMonitorService.isPlugged) { charging, plugged ->
+                    charging to plugged
+                }.collect { (charging, plugged) ->
+                    if (plugged && !charging) {
+                        binding.statusHint.visibility = View.VISIBLE
+                        binding.statusHint.text = "已插电·未充电（达到充电上限或暂停充电），不计入放电统计"
+                    } else {
+                        binding.statusHint.visibility = View.GONE
                     }
                 }
             }

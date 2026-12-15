@@ -14,4 +14,8 @@
     <color name="current">#66BB6A</color>
     <color name="temp">#FFA726</color>
     <color name="capacity">#BA68C8</color>
+
+    <!-- 历史记录背景色（区分充电/放电） -->
+    <color name="session_charge_bg">#28452F</color>
+    <color name="session_discharge_bg">#4A3820</color>
 </resources>

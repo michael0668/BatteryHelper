@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Session::class, Sample::class, AppUsage::class],
-    version = 6,
+    version = 8,
     exportSchema = false
 )
 abstract class ChargeDatabase : RoomDatabase() {
@@ -92,6 +92,33 @@ abstract class ChargeDatabase : RoomDatabase() {
             }
         }
 
+        /** 6→7：会话增加充满耗时字段，并按采样补算旧充电会话的充满耗时 */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sessions ADD COLUMN fullChargeDurationMs INTEGER")
+                // 旧充电会话：首次电量 100% 或电流为 0（排除刚开始 1 秒内的 0 电流误判）的耗时
+                db.execSQL(
+                    "UPDATE sessions SET fullChargeDurationMs = (" +
+                        "SELECT MIN(s.timestamp) - sessions.startTime FROM samples s " +
+                        "WHERE s.sessionId = sessions.id AND s.charging = 1 " +
+                        "AND (s.capacity >= 100 OR (s.currentMa = 0 AND s.timestamp - sessions.startTime >= 1000))" +
+                        ") WHERE charging = 1 AND fullChargeDurationMs IS NULL"
+                )
+            }
+        }
+
+        /** 7→8：充满耗时去掉"电流为 0"的误判条件，旧充电会话按电量达到 100% 重算 */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE sessions SET fullChargeDurationMs = (" +
+                        "SELECT MIN(s.timestamp) - sessions.startTime FROM samples s " +
+                        "WHERE s.sessionId = sessions.id AND s.charging = 1 AND s.capacity >= 100" +
+                        ") WHERE charging = 1"
+                )
+            }
+        }
+
         fun get(context: Context): ChargeDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -99,7 +126,7 @@ abstract class ChargeDatabase : RoomDatabase() {
                     ChargeDatabase::class.java,
                     "charge.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .fallbackToDestructiveMigration()
                     .build().also { INSTANCE = it }
             }

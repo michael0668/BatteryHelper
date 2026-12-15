@@ -1,6 +1,7 @@
 package com.michael.chargecurve.ui
 
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
@@ -47,13 +48,21 @@ class SessionAdapter(
                     "放电 · ${s.dischargeMah.toInt()} mAh"
                 }
             } ?: run { binding.tvMah.text = if (session.charging) "充电" else "放电" }
-            // 充电（绿色）/ 放电（橙色）按颜色区分
-            val color = ContextCompat.getColor(
-                binding.root.context,
-                if (session.charging) R.color.current else R.color.temp
+            // 充电充满耗时（首次充到 100% 或电流为 0）
+            val fullMs = session.fullChargeDurationMs
+            if (session.charging && fullMs != null) {
+                binding.tvFullCharge.visibility = View.VISIBLE
+                binding.tvFullCharge.text = "充满耗时 ${formatDuration(fullMs)}"
+            } else {
+                binding.tvFullCharge.visibility = View.GONE
+            }
+            // 充电（绿色）/ 放电（橙色）用背景色区分
+            binding.sessionCard.setCardBackgroundColor(
+                ContextCompat.getColor(
+                    binding.root.context,
+                    if (session.charging) R.color.session_charge_bg else R.color.session_discharge_bg
+                )
             )
-            binding.tvTime.setTextColor(color)
-            binding.tvMah.setTextColor(color)
             binding.root.setOnClickListener { onClick(session) }
         }
     }

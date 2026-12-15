@@ -13,6 +13,7 @@ import com.google.android.material.chip.Chip
 import com.michael.chargecurve.data.AppUsage
 import com.michael.chargecurve.data.ChargeDatabase
 import com.michael.chargecurve.data.Sample
+import com.michael.chargecurve.data.Session
 import com.michael.chargecurve.data.SessionStats
 import com.michael.chargecurve.databinding.FragmentHistoryDetailBinding
 import kotlinx.coroutines.Dispatchers
@@ -76,16 +77,23 @@ class HistoryDetailFragment : Fragment() {
         val sessionId = requireArguments().getLong(ARG_SESSION_ID)
         viewLifecycleOwner.lifecycleScope.launch {
             val db = ChargeDatabase.get(requireContext())
-            val (list, stats, appUsage) = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 val samples = db.sampleDao().getBySession(sessionId)
                 val s = db.sampleDao().getStats(sessionId)
                 val au = db.appUsageDao().getBySession(sessionId)
-                Triple(samples, s, au)
+                val session = db.sessionDao().getById(sessionId)
+                Triple(samples, s, au) to session
             }
+            val (list, stats, appUsage) = result.first
+            val session = result.second
+            // 按会话类型只显示对应的统计卡片（充电记录只显示充电，放电记录只显示放电）
+            val isCharge = session?.charging == true
+            binding.detailChargeCard.visibility = if (isCharge) View.VISIBLE else View.GONE
+            binding.detailDischargeCard.visibility = if (isCharge) View.GONE else View.VISIBLE
             allSamples = downsample(list)
             render()
             stats?.let {
-                showStats(it)
+                showStats(it, session)
                 showAppUsage(appUsage, it)
             }
         }
@@ -152,7 +160,7 @@ class HistoryDetailFragment : Fragment() {
         }
     }
 
-    private fun showStats(stats: SessionStats) {
+    private fun showStats(stats: SessionStats, session: Session?) {
         // 充电统计
         val chargeDur = stats.chargeOnSec + stats.chargeOffSec
         binding.detailChargeMah.text = String.format(Locale.US, "%.0f mAh", stats.chargeMah)
@@ -160,6 +168,14 @@ class HistoryDetailFragment : Fragment() {
         binding.detailChargeScreen.text = String.format(
             Locale.US, "亮屏 %.0f · 息屏 %.0f mAh", stats.chargeOnMah, stats.chargeOffMah
         )
+        // 充满耗时（首次充到 100% 或电流为 0）
+        val fullMs = session?.fullChargeDurationMs
+        if (fullMs != null) {
+            binding.detailChargeFullTime.visibility = View.VISIBLE
+            binding.detailChargeFullTime.text = "充满耗时 ${formatDuration(fullMs / 1000)}"
+        } else {
+            binding.detailChargeFullTime.visibility = View.GONE
+        }
         // 放电统计
         val dischargeDur = stats.dischargeOnSec + stats.dischargeOffSec
         binding.detailDischargeMah.text = String.format(Locale.US, "%.0f mAh", stats.dischargeMah)
