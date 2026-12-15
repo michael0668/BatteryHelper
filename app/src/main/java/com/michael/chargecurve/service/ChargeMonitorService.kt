@@ -51,6 +51,12 @@ class ChargeMonitorService : Service() {
         /** 采样间隔（息屏，降低频率省电） */
         const val SCREEN_OFF_INTERVAL_MS = 5000L
 
+        /** 单次采样计入统计的最大时长（避免休眠很久后一次性计入过多） */
+        private const val MAX_SAMPLE_DT_MS = 5 * 60 * 1000L
+
+        /** 通知刷新与前台应用采集的节流间隔 */
+        private const val THROTTLE_INTERVAL_MS = 10_000L
+
         /** 内存缓冲保留的采样点数（1 小时 @1s） */
         const val BUFFER_SIZE = 3600
 
@@ -100,7 +106,8 @@ class ChargeMonitorService : Service() {
     private val usageStatsManager by lazy { getSystemService(UsageStatsManager::class.java) }
     private var activeSessionId: Long? = null
     private var previousCharging: Boolean? = null
-    private var sampleCount = 0
+    private var lastSampleTime = 0L
+    private var lastThrottleTime = 0L
     private val appUsageSec = mutableMapOf<String, Long>()
 
     override fun onCreate() {
@@ -118,8 +125,8 @@ class ChargeMonitorService : Service() {
                     _chargeStats.value = ChargeStats(
                         screenOnMah = last.screenOnMah,
                         screenOffMah = last.screenOffMah,
-                        screenOnSec = last.screenOnSec,
-                        screenOffSec = last.screenOffSec,
+                        screenOnMs = last.screenOnSec * 1000,
+                        screenOffMs = last.screenOffSec * 1000,
                         startTime = last.startTime
                     )
                 }
@@ -191,10 +198,20 @@ class ChargeMonitorService : Service() {
 
         val sessionId = activeSessionId ?: return
 
+        val now = System.currentTimeMillis()
         val screenOn = powerManager.isInteractive
+        // 本次采样代表的时长：距上次采样的时间差；首次采样用当前采样间隔
+        val sampleInterval = if (screenOn) {
+            SettingsPrefs.getScreenOnInterval(this)
+        } else {
+            SettingsPrefs.getScreenOffInterval(this)
+        }
+        val dtMs = if (lastSampleTime == 0L) sampleInterval else (now - lastSampleTime).coerceIn(0L, MAX_SAMPLE_DT_MS)
+        lastSampleTime = now
         val sample = Sample(
             sessionId = sessionId,
-            timestamp = System.currentTimeMillis(),
+            timestamp = now,
+            intervalMs = dtMs,
             voltageMv = reading.voltageMv,
             currentMa = reading.currentMa,
             powerMw = reading.powerMw,
@@ -207,30 +224,33 @@ class ChargeMonitorService : Service() {
 
         // 按充电/放电分别维护曲线缓冲，状态切换时开启新一段
         if (reading.charging) {
-            if (previousCharging == false) {
+            if (previousCharging == false || previousCharging == null) {
+                // 新充电段开始（含服务重启后正在充电），统计从零开始
                 _chargeBuffer.value = emptyList()
-                _chargeStats.value = ChargeStats(startTime = System.currentTimeMillis())
+                _chargeStats.value = ChargeStats(startTime = now)
             }
-            // 重启后首次充电（startTime 未设置）时按已充时长反推开始时间
+            // 兜底：startTime 未设置时按已充时长反推开始时间
             if (_chargeStats.value.startTime == 0L) {
-                val elapsed = (_chargeStats.value.screenOnSec + _chargeStats.value.screenOffSec) * 1000
-                _chargeStats.value = _chargeStats.value.copy(startTime = System.currentTimeMillis() - elapsed)
+                val elapsed = _chargeStats.value.screenOnMs + _chargeStats.value.screenOffMs
+                _chargeStats.value = _chargeStats.value.copy(startTime = now - elapsed)
             }
             _chargeBuffer.value = (_chargeBuffer.value + sample).takeLast(BUFFER_SIZE)
-            updateChargeStats(reading, screenOn)
+            updateChargeStats(reading, screenOn, dtMs)
         } else {
             if (previousCharging == true) _dischargeBuffer.value = emptyList()
             _dischargeBuffer.value = (_dischargeBuffer.value + sample).takeLast(BUFFER_SIZE)
-            updateDischargeStats(reading, screenOn)
+            updateDischargeStats(reading, screenOn, dtMs)
         }
 
         previousCharging = reading.charging
 
-        // 节流任务：每 5 秒刷新通知栏、采集前台应用
-        sampleCount++
-        if (sampleCount % 10 == 0) {
+        // 节流任务：每 10 秒刷新通知栏、采集前台应用（按真实时间计算，适配任意采样间隔）
+        if (lastThrottleTime == 0L) lastThrottleTime = now
+        if (now - lastThrottleTime >= THROTTLE_INTERVAL_MS) {
+            val elapsedSec = ((now - lastThrottleTime) / 1000).coerceAtLeast(1)
+            lastThrottleTime = now
             if (!reading.charging) {
-                trackForegroundApp(10)
+                trackForegroundApp(elapsedSec)
             }
             updateNotification(reading)
         }
@@ -306,36 +326,36 @@ class ChargeMonitorService : Service() {
         return foreground
     }
 
-    /** 累计充电期间屏幕开/关的充入与时长 */
-    private fun updateChargeStats(reading: BatteryReading, screenOn: Boolean) {
-        val mah = reading.currentMa / 3600f
+    /** 累计充电期间屏幕开/关的充入与时长（按采样实际时长 dtMs 加权） */
+    private fun updateChargeStats(reading: BatteryReading, screenOn: Boolean, dtMs: Long) {
+        val mah = reading.currentMa * dtMs / 3_600_000f
         val stats = _chargeStats.value
         _chargeStats.value = if (screenOn) {
             stats.copy(
                 screenOnMah = stats.screenOnMah + mah,
-                screenOnSec = stats.screenOnSec + 1
+                screenOnMs = stats.screenOnMs + dtMs
             )
         } else {
             stats.copy(
                 screenOffMah = stats.screenOffMah + mah,
-                screenOffSec = stats.screenOffSec + 1
+                screenOffMs = stats.screenOffMs + dtMs
             )
         }
     }
 
-    /** 累计放电期间屏幕开/关的耗电与时长 */
-    private fun updateDischargeStats(reading: BatteryReading, screenOn: Boolean) {
-        val mah = reading.currentMa / 3600f
+    /** 累计放电期间屏幕开/关的耗电与时长（按采样实际时长 dtMs 加权） */
+    private fun updateDischargeStats(reading: BatteryReading, screenOn: Boolean, dtMs: Long) {
+        val mah = reading.currentMa * dtMs / 3_600_000f
         val stats = _dischargeStats.value
         _dischargeStats.value = if (screenOn) {
             stats.copy(
                 screenOnMah = stats.screenOnMah + mah,
-                screenOnSec = stats.screenOnSec + 1
+                screenOnMs = stats.screenOnMs + dtMs
             )
         } else {
             stats.copy(
                 screenOffMah = stats.screenOffMah + mah,
-                screenOffSec = stats.screenOffSec + 1
+                screenOffMs = stats.screenOffMs + dtMs
             )
         }
     }

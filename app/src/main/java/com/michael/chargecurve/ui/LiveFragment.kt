@@ -88,7 +88,7 @@ class LiveFragment : Fragment() {
                         val stats = ChargeMonitorService.dischargeStats.value
                         updateAppUsage(
                             usage,
-                            stats.screenOnSec + stats.screenOffSec,
+                            (stats.screenOnMs + stats.screenOffMs) / 1000,
                             stats.screenOnMah + stats.screenOffMah
                         )
                     }
@@ -99,27 +99,30 @@ class LiveFragment : Fragment() {
 
     private fun updateUsage(stats: DischargeStats, fullMah: Int, capacity: Int) {
         val totalMah = stats.screenOnMah + stats.screenOffMah
-        val totalSec = stats.screenOnSec + stats.screenOffSec
+        val totalMs = stats.screenOnMs + stats.screenOffMs
+        val totalSec = totalMs / 1000
+        val onSec = stats.screenOnMs / 1000
+        val offSec = stats.screenOffMs / 1000
 
-        val onRate = ratePercentPerHour(stats.screenOnMah, stats.screenOnSec, fullMah)
-        val offRate = ratePercentPerHour(stats.screenOffMah, stats.screenOffSec, fullMah)
+        val onRate = ratePercentPerHour(stats.screenOnMah, onSec, fullMah)
+        val offRate = ratePercentPerHour(stats.screenOffMah, offSec, fullMah)
         val mixedRate = ratePercentPerHour(totalMah, totalSec, fullMah)
 
         // 电池使用情况（网格卡片）
         binding.usageTotalPercent.text = String.format(Locale.US, "%.1f%%", percentOf(totalMah, fullMah))
         binding.usageTotalDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(totalSec), totalMah)
         binding.usageOnPercent.text = String.format(Locale.US, "%.1f%%", percentOf(stats.screenOnMah, fullMah))
-        binding.usageOnDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(stats.screenOnSec), stats.screenOnMah)
+        binding.usageOnDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(onSec), stats.screenOnMah)
         binding.usageOffPercent.text = String.format(Locale.US, "%.1f%%", percentOf(stats.screenOffMah, fullMah))
-        binding.usageOffDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(stats.screenOffSec), stats.screenOffMah)
+        binding.usageOffDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(offSec), stats.screenOffMah)
 
         // 放电速度（%/h + 平均电流）
         binding.rateMixedPercent.text = String.format(Locale.US, "%.2f%%/h", mixedRate)
         binding.rateMixedMa.text = String.format(Locale.US, "%.0f mA", avgMa(totalMah, totalSec))
         binding.rateOnPercent.text = String.format(Locale.US, "%.2f%%/h", onRate)
-        binding.rateOnMa.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOnMah, stats.screenOnSec))
+        binding.rateOnMa.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOnMah, onSec))
         binding.rateOffPercent.text = String.format(Locale.US, "%.2f%%/h", offRate)
-        binding.rateOffMa.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOffMah, stats.screenOffSec))
+        binding.rateOffMa.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOffMah, offSec))
 
         // 顶部仪表盘预估时间
         val screenOnTime = if (onRate > 0) capacity / onRate else 0f
@@ -133,10 +136,13 @@ class LiveFragment : Fragment() {
     /** 更新充电统计卡片：充电完成统计 + 充电速度 */
     private fun updateChargeUsage(stats: ChargeStats, fullMah: Int) {
         val totalMah = stats.screenOnMah + stats.screenOffMah
-        val totalSec = stats.screenOnSec + stats.screenOffSec
+        val totalMs = stats.screenOnMs + stats.screenOffMs
+        val totalSec = totalMs / 1000
+        val onSec = stats.screenOnMs / 1000
+        val offSec = stats.screenOffMs / 1000
 
-        val onRate = ratePercentPerHour(stats.screenOnMah, stats.screenOnSec, fullMah)
-        val offRate = ratePercentPerHour(stats.screenOffMah, stats.screenOffSec, fullMah)
+        val onRate = ratePercentPerHour(stats.screenOnMah, onSec, fullMah)
+        val offRate = ratePercentPerHour(stats.screenOffMah, offSec, fullMah)
         val mixedRate = ratePercentPerHour(totalMah, totalSec, fullMah)
 
         binding.chargeTotalValue.text = String.format(Locale.US, "%.0f mAh", totalMah)
@@ -147,16 +153,16 @@ class LiveFragment : Fragment() {
         binding.chargeStartSub.text = ""
 
         binding.chargeOnValue.text = String.format(Locale.US, "%.0f mAh", stats.screenOnMah)
-        binding.chargeOnSub.text = formatDuration(stats.screenOnSec)
+        binding.chargeOnSub.text = formatDuration(onSec)
         binding.chargeOffValue.text = String.format(Locale.US, "%.0f mAh", stats.screenOffMah)
-        binding.chargeOffSub.text = formatDuration(stats.screenOffSec)
+        binding.chargeOffSub.text = formatDuration(offSec)
 
         binding.chargeRateMixedValue.text = String.format(Locale.US, "%.2f%%/h", mixedRate)
         binding.chargeRateMixedSub.text = String.format(Locale.US, "%.0f mA", avgMa(totalMah, totalSec))
         binding.chargeRateOnValue.text = String.format(Locale.US, "%.2f%%/h", onRate)
-        binding.chargeRateOnSub.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOnMah, stats.screenOnSec))
+        binding.chargeRateOnSub.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOnMah, onSec))
         binding.chargeRateOffValue.text = String.format(Locale.US, "%.2f%%/h", offRate)
-        binding.chargeRateOffSub.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOffMah, stats.screenOffSec))
+        binding.chargeRateOffSub.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOffMah, offSec))
     }
 
     private fun ratePercentPerHour(mah: Float, sec: Long, fullMah: Int): Float {

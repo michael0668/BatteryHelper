@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Session::class, Sample::class, AppUsage::class],
-    version = 4,
+    version = 6,
     exportSchema = false
 )
 abstract class ChargeDatabase : RoomDatabase() {
@@ -53,6 +53,45 @@ abstract class ChargeDatabase : RoomDatabase() {
             }
         }
 
+        /** 4→5：采样点增加实际时长字段（按采样间隔加权统计） */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE samples ADD COLUMN intervalMs INTEGER NOT NULL DEFAULT 1000")
+            }
+        }
+
+        /** 5→6：用相邻采样时间戳差值回填实际采样间隔，修正旧数据的历史统计 */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val cursor = db.query(
+                    "SELECT id, sessionId, timestamp, intervalMs FROM samples " +
+                        "ORDER BY sessionId ASC, timestamp ASC"
+                )
+                var lastSession = -1L
+                var lastTimestamp = 0L
+                val updates = ArrayList<Pair<Long, Long>>()
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val sessionId = cursor.getLong(1)
+                    val ts = cursor.getLong(2)
+                    val oldInterval = cursor.getLong(3)
+                    val dt = if (sessionId != lastSession) {
+                        // 每个会话第一条保留原值
+                        oldInterval
+                    } else {
+                        (ts - lastTimestamp).coerceIn(1000L, 300_000L)
+                    }
+                    if (dt != oldInterval) updates.add(id to dt)
+                    lastSession = sessionId
+                    lastTimestamp = ts
+                }
+                cursor.close()
+                for ((id, dt) in updates) {
+                    db.execSQL("UPDATE samples SET intervalMs = ? WHERE id = ?", arrayOf<Any>(dt, id))
+                }
+            }
+        }
+
         fun get(context: Context): ChargeDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -60,7 +99,7 @@ abstract class ChargeDatabase : RoomDatabase() {
                     ChargeDatabase::class.java,
                     "charge.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration()
                     .build().also { INSTANCE = it }
             }

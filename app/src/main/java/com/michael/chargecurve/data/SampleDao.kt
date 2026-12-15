@@ -23,21 +23,21 @@ interface SampleDao {
     @Query("SELECT * FROM samples WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT 1")
     suspend fun getLast(sessionId: Long): Sample?
 
-    /** 单会话充放电统计（含屏幕开/关细分） */
+    /** 单会话充放电统计（含屏幕开/关细分，按采样实际时长 intervalMs 加权） */
     @Query("""
         SELECT sessionId,
-               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
-               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah,
-               COALESCE(SUM(CASE WHEN screenOn = 1 THEN 1 ELSE 0 END), 0) AS screenOnSec,
-               COALESCE(SUM(CASE WHEN screenOn = 0 THEN 1 ELSE 0 END), 0) AS screenOffSec,
-               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeOnMah,
-               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeOffMah,
-               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 1 THEN 1 ELSE 0 END), 0) AS chargeOnSec,
-               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 0 THEN 1 ELSE 0 END), 0) AS chargeOffSec,
-               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeOnMah,
-               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeOffMah,
-               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 1 THEN 1 ELSE 0 END), 0) AS dischargeOnSec,
-               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 0 THEN 1 ELSE 0 END), 0) AS dischargeOffSec
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeMah,
+               COALESCE(SUM(CASE WHEN screenOn = 1 THEN intervalMs ELSE 0 END), 0) / 1000 AS screenOnSec,
+               COALESCE(SUM(CASE WHEN screenOn = 0 THEN intervalMs ELSE 0 END), 0) / 1000 AS screenOffSec,
+               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeOnMah,
+               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeOffMah,
+               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 1 THEN intervalMs ELSE 0 END), 0) / 1000 AS chargeOnSec,
+               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 0 THEN intervalMs ELSE 0 END), 0) / 1000 AS chargeOffSec,
+               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeOnMah,
+               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeOffMah,
+               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 1 THEN intervalMs ELSE 0 END), 0) / 1000 AS dischargeOnSec,
+               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 0 THEN intervalMs ELSE 0 END), 0) / 1000 AS dischargeOffSec
         FROM samples
         WHERE sessionId = :sessionId
         GROUP BY sessionId
@@ -47,18 +47,18 @@ interface SampleDao {
     /** 观察全部会话的充放电统计（随采样表变化自动刷新） */
     @Query("""
         SELECT sessionId,
-               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
-               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah,
-               COALESCE(SUM(CASE WHEN screenOn = 1 THEN 1 ELSE 0 END), 0) AS screenOnSec,
-               COALESCE(SUM(CASE WHEN screenOn = 0 THEN 1 ELSE 0 END), 0) AS screenOffSec,
-               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeOnMah,
-               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeOffMah,
-               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 1 THEN 1 ELSE 0 END), 0) AS chargeOnSec,
-               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 0 THEN 1 ELSE 0 END), 0) AS chargeOffSec,
-               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeOnMah,
-               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeOffMah,
-               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 1 THEN 1 ELSE 0 END), 0) AS dischargeOnSec,
-               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 0 THEN 1 ELSE 0 END), 0) AS dischargeOffSec
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeMah,
+               COALESCE(SUM(CASE WHEN screenOn = 1 THEN intervalMs ELSE 0 END), 0) / 1000 AS screenOnSec,
+               COALESCE(SUM(CASE WHEN screenOn = 0 THEN intervalMs ELSE 0 END), 0) / 1000 AS screenOffSec,
+               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeOnMah,
+               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeOffMah,
+               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 1 THEN intervalMs ELSE 0 END), 0) / 1000 AS chargeOnSec,
+               COALESCE(SUM(CASE WHEN charging = 1 AND screenOn = 0 THEN intervalMs ELSE 0 END), 0) / 1000 AS chargeOffSec,
+               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeOnMah,
+               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeOffMah,
+               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 1 THEN intervalMs ELSE 0 END), 0) / 1000 AS dischargeOnSec,
+               COALESCE(SUM(CASE WHEN charging = 0 AND screenOn = 0 THEN intervalMs ELSE 0 END), 0) / 1000 AS dischargeOffSec
         FROM samples
         GROUP BY sessionId
     """)
@@ -67,8 +67,8 @@ interface SampleDao {
     /** 按天聚合的充放电量（本地时区） */
     @Query("""
         SELECT date(timestamp / 1000, 'unixepoch', 'localtime') AS period,
-               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
-               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeMah
         FROM samples
         GROUP BY period
         ORDER BY period ASC
@@ -78,8 +78,8 @@ interface SampleDao {
     /** 按周聚合的充放电量 */
     @Query("""
         SELECT strftime('%Y-%W', timestamp / 1000, 'unixepoch', 'localtime') AS period,
-               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
-               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeMah
         FROM samples
         GROUP BY period
         ORDER BY period ASC
@@ -89,8 +89,8 @@ interface SampleDao {
     /** 按月聚合的充放电量 */
     @Query("""
         SELECT strftime('%Y-%m', timestamp / 1000, 'unixepoch', 'localtime') AS period,
-               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
-               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS dischargeMah
         FROM samples
         GROUP BY period
         ORDER BY period ASC
@@ -100,10 +100,10 @@ interface SampleDao {
     /** 上一次充电的统计（最近一次充电 session 的充电部分） */
     @Query("""
         SELECT
-            COALESCE(SUM(CASE WHEN screenOn = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS screenOnMah,
-            COALESCE(SUM(CASE WHEN screenOn = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS screenOffMah,
-            COALESCE(SUM(CASE WHEN screenOn = 1 THEN 1 ELSE 0 END), 0) AS screenOnSec,
-            COALESCE(SUM(CASE WHEN screenOn = 0 THEN 1 ELSE 0 END), 0) AS screenOffSec,
+            COALESCE(SUM(CASE WHEN screenOn = 1 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS screenOnMah,
+            COALESCE(SUM(CASE WHEN screenOn = 0 THEN currentMa * intervalMs ELSE 0 END), 0) / 3600000.0 AS screenOffMah,
+            COALESCE(SUM(CASE WHEN screenOn = 1 THEN intervalMs ELSE 0 END), 0) / 1000 AS screenOnSec,
+            COALESCE(SUM(CASE WHEN screenOn = 0 THEN intervalMs ELSE 0 END), 0) / 1000 AS screenOffSec,
             COALESCE(MIN(timestamp), 0) AS startTime
         FROM samples
         WHERE charging = 1 AND sessionId = (

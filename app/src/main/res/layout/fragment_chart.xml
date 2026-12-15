@@ -56,7 +56,7 @@
                     <com.github.mikephil.charting.charts.LineChart
                         android:id="@+id/chartPower"
                         android:layout_width="match_parent"
-                        android:layout_height="200dp" />
+                        android:layout_height="220dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -83,7 +83,7 @@
                     <com.github.mikephil.charting.charts.LineChart
                         android:id="@+id/chartVoltage"
                         android:layout_width="match_parent"
-                        android:layout_height="200dp" />
+                        android:layout_height="220dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -110,7 +110,7 @@
                     <com.github.mikephil.charting.charts.LineChart
                         android:id="@+id/chartCurrent"
                         android:layout_width="match_parent"
-                        android:layout_height="200dp" />
+                        android:layout_height="220dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -137,7 +137,7 @@
                     <com.github.mikephil.charting.charts.LineChart
                         android:id="@+id/chartTemp"
                         android:layout_width="match_parent"
-                        android:layout_height="200dp" />
+                        android:layout_height="220dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -164,7 +164,7 @@
                     <com.github.mikephil.charting.charts.LineChart
                         android:id="@+id/chartCapacity"
                         android:layout_width="match_parent"
-                        android:layout_height="200dp" />
+                        android:layout_height="220dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
