@@ -46,8 +46,8 @@ class ChargeMonitorService : Service() {
         /** 采样间隔 */
         const val SAMPLE_INTERVAL_MS = 1000L
 
-        /** 内存缓冲保留的采样点数（约 10 分钟 @1s） */
-        const val BUFFER_SIZE = 600
+        /** 内存缓冲保留的采样点数（1 小时 @1s） */
+        const val BUFFER_SIZE = 3600
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning

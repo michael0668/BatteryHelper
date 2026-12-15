@@ -37,6 +37,7 @@ class ChartFragment : Fragment() {
     private var bufferJob: Job? = null
     private val chips = mutableListOf<Chip>()
     private var updatingChips = false
+    private var lastRenderTime = 0L
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -134,11 +135,17 @@ class ChartFragment : Fragment() {
         bufferJob?.cancel()
         val flow = if (isCharge) ChargeMonitorService.chargeBuffer else ChargeMonitorService.dischargeBuffer
         samples = flow.value
+        lastRenderTime = System.currentTimeMillis()
         render()
         bufferJob = viewLifecycleOwner.lifecycleScope.launch {
             flow.collect {
                 samples = it
-                render()
+                // 数据点较多时控制刷新频率，避免频繁重建图表卡顿
+                val now = System.currentTimeMillis()
+                if (now - lastRenderTime >= 2000) {
+                    lastRenderTime = now
+                    render()
+                }
             }
         }
     }
