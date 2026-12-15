@@ -1,6 +1,5 @@
 package com.michael.chargecurve.battery
 
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
@@ -78,17 +77,5 @@ object BatteryReader {
         return out.contains("uid=0")
     }
 
-    private fun runRoot(cmd: String): String? {
-        return try {
-            val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText()
-            val finished = p.waitFor(3, TimeUnit.SECONDS)
-            if (finished) out else {
-                p.destroyForcibly()
-                null
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
+    private fun runRoot(cmd: String): String? = RootShell.exec(cmd)
 }

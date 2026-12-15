@@ -44,8 +44,11 @@ class ChargeMonitorService : Service() {
         private const val CHANNEL_ID = "charge_monitor"
         private const val NOTIFICATION_ID = 1
 
-        /** 采样间隔 */
+        /** 采样间隔（亮屏） */
         const val SAMPLE_INTERVAL_MS = 1000L
+
+        /** 采样间隔（息屏，降低频率省电） */
+        const val SCREEN_OFF_INTERVAL_MS = 5000L
 
         /** 内存缓冲保留的采样点数（1 小时 @1s） */
         const val BUFFER_SIZE = 3600
@@ -143,7 +146,9 @@ class ChargeMonitorService : Service() {
                 if (reading != null) {
                     handleReading(reading)
                 }
-                delay(SAMPLE_INTERVAL_MS)
+                // 息屏时降低采样频率省电（1s → 5s）
+                val interval = if (powerManager.isInteractive) SAMPLE_INTERVAL_MS else SCREEN_OFF_INTERVAL_MS
+                delay(interval)
             }
         }
     }
