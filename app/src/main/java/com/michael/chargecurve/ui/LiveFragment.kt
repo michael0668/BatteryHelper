@@ -181,9 +181,14 @@ class LiveFragment : Fragment() {
     }
 
     private fun formatDuration(sec: Long): String {
-        val m = sec / 60
+        val h = sec / 3600
+        val m = (sec % 3600) / 60
         val s = sec % 60
-        return if (m > 0) "${m}分${s}秒" else "${s}秒"
+        return when {
+            h > 0 -> "${h}小时${m}分"
+            m > 0 -> "${m}分${s}秒"
+            else -> "${s}秒"
+        }
     }
 
     /** 按前台时长占比估算各应用耗电并展示前 10 名 */
