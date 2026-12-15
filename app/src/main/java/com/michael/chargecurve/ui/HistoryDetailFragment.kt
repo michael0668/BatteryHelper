@@ -120,12 +120,10 @@ class HistoryDetailFragment : Fragment() {
     private fun showAppUsage(usage: List<AppUsage>, stats: SessionStats) {
         val totalSec = usage.sumOf { it.seconds }
         if (totalSec <= 0 || usage.isEmpty()) {
-            binding.detailAppUsageTitle.visibility = View.GONE
-            binding.detailAppUsageContainer.visibility = View.GONE
+            binding.detailAppUsageCard.visibility = View.GONE
             return
         }
-        binding.detailAppUsageTitle.visibility = View.VISIBLE
-        binding.detailAppUsageContainer.visibility = View.VISIBLE
+        binding.detailAppUsageCard.visibility = View.VISIBLE
         binding.detailAppUsageContainer.removeAllViews()
 
         val totalMah = maxOf(stats.dischargeMah, stats.chargeMah)
