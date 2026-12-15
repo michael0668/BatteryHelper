@@ -13,5 +13,7 @@ data class Session(
     val endTime: Long?,
     val startCapacity: Int,
     val endCapacity: Int?,
-    val startTempC: Float
+    val startTempC: Float,
+    /** 会话类型：true=充电段，false=放电段 */
+    val charging: Boolean = false
 )

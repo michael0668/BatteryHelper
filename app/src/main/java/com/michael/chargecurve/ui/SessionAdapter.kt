@@ -40,8 +40,12 @@ class SessionAdapter(
                 if (session.endTime == null) R.string.session_ongoing else R.string.session_finished
             )
             item.stats?.let { s ->
-                binding.tvMah.text = "充 ${s.chargeMah.toInt()} · 放 ${s.dischargeMah.toInt()} mAh"
-            } ?: run { binding.tvMah.text = "" }
+                binding.tvMah.text = if (session.charging) {
+                    "充电 · ${s.chargeMah.toInt()} mAh"
+                } else {
+                    "放电 · ${s.dischargeMah.toInt()} mAh"
+                }
+            } ?: run { binding.tvMah.text = if (session.charging) "充电" else "放电" }
             binding.root.setOnClickListener { onClick(session) }
         }
     }

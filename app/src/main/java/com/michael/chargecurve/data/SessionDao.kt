@@ -26,6 +26,15 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE id = :id")
     suspend fun getById(id: Long): Session?
 
+    /** 修复旧会话类型：按采样中充电占比推断 */
+    @Query("""
+        UPDATE sessions SET charging = 1 WHERE charging = 0 AND id IN (
+            SELECT sessionId FROM samples GROUP BY sessionId
+            HAVING SUM(CASE WHEN charging = 1 THEN 1 ELSE 0 END) > SUM(CASE WHEN charging = 0 THEN 1 ELSE 0 END)
+        )
+    """)
+    suspend fun fixSessionTypes()
+
     /** 结束所有遗留的进行中会话，并用各会话最后采样电量补全末态（服务异常退出后清理用） */
     @Query("""
         UPDATE sessions SET

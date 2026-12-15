@@ -106,6 +106,7 @@ class ChargeMonitorService : Service() {
             // 清理上次异常退出遗留的进行中会话，并补全历史遗留的空结束电量
             db.sessionDao().closeActiveSessions(System.currentTimeMillis())
             db.sessionDao().repairEndCapacity()
+            db.sessionDao().fixSessionTypes()
             // 恢复上一次充电的统计（重启后也能显示上次充电数据）
             db.sampleDao().getLastChargeStats()?.let { last ->
                 if (_chargeStats.value.startTime == 0L) {
@@ -152,14 +153,14 @@ class ChargeMonitorService : Service() {
         if (reading.charging) _chargeReading.value = reading
         else _dischargeReading.value = reading
 
-        // 会话管理：充电、放电都记录。以"放电→充电"转变作为新会话起点，
-        // 一个会话覆盖一次充电及后续放电，直到下一次开始充电。
+        // 会话管理：充电、放电各为独立会话段。充电状态切换时结束旧会话并开启新会话。
         val startedCharging = previousCharging == false && reading.charging
-        if (startedCharging) {
+        val stoppedCharging = previousCharging == true && !reading.charging
+        if (startedCharging || stoppedCharging) {
             finishActiveSession()
         }
         // 充电→放电转变时重置本次放电统计与前台应用统计
-        if (previousCharging == true && !reading.charging) {
+        if (stoppedCharging) {
             _dischargeStats.value = DischargeStats()
             appUsageSec.clear()
             _appUsage.value = emptyMap()
@@ -170,7 +171,8 @@ class ChargeMonitorService : Service() {
                 endTime = null,
                 startCapacity = reading.capacity,
                 endCapacity = null,
-                startTempC = reading.tempC
+                startTempC = reading.tempC,
+                charging = reading.charging
             )
             activeSessionId = db.sessionDao().insert(session)
             _currentSession.value = session.copy(id = activeSessionId!!)
