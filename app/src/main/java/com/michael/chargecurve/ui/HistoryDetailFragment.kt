@@ -54,14 +54,17 @@ class HistoryDetailFragment : Fragment() {
             ChartHelper.setup(s.chart, metric.unit)
         }
 
+        selectedMetrics.clear()
+        selectedMetrics.addAll(ChartPrefs.loadSelection(requireContext()))
         Metric.values().forEach { metric ->
             val chip = Chip(requireContext()).apply {
                 id = View.generateViewId()
                 text = getString(metric.labelRes)
                 isCheckable = true
-                isChecked = true
+                isChecked = metric in selectedMetrics
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selectedMetrics.add(metric) else selectedMetrics.remove(metric)
+                    ChartPrefs.saveSelection(requireContext(), selectedMetrics)
                     render()
                 }
             }
@@ -108,12 +111,19 @@ class HistoryDetailFragment : Fragment() {
     }
 
     private fun showStats(stats: SessionStats) {
-        val screenOn = formatDuration(stats.screenOnSec)
-        val screenOff = formatDuration(stats.screenOffSec)
-        binding.statsText.text = String.format(
-            Locale.US,
-            "充电 %.0f mAh · 放电 %.0f mAh\n亮屏 %s · 息屏 %s",
-            stats.chargeMah, stats.dischargeMah, screenOn, screenOff
+        // 充电统计
+        val chargeDur = stats.chargeOnSec + stats.chargeOffSec
+        binding.detailChargeMah.text = String.format(Locale.US, "%.0f mAh", stats.chargeMah)
+        binding.detailChargeDur.text = formatDuration(chargeDur)
+        binding.detailChargeScreen.text = String.format(
+            Locale.US, "亮屏 %.0f · 息屏 %.0f mAh", stats.chargeOnMah, stats.chargeOffMah
+        )
+        // 放电统计
+        val dischargeDur = stats.dischargeOnSec + stats.dischargeOffSec
+        binding.detailDischargeMah.text = String.format(Locale.US, "%.0f mAh", stats.dischargeMah)
+        binding.detailDischargeDur.text = formatDuration(dischargeDur)
+        binding.detailDischargeScreen.text = String.format(
+            Locale.US, "亮屏 %.0f · 息屏 %.0f mAh", stats.dischargeOnMah, stats.dischargeOffMah
         )
     }
 

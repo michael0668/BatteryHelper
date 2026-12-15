@@ -11,8 +11,12 @@ import androidx.lifecycle.lifecycleScope
 import com.michael.chargecurve.battery.BatteryReading
 import com.michael.chargecurve.databinding.FragmentLiveBinding
 import com.michael.chargecurve.service.ChargeMonitorService
+import com.michael.chargecurve.service.ChargeStats
 import com.michael.chargecurve.service.DischargeStats
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -37,30 +41,41 @@ class LiveFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        val readingFlow = if (isCharge) ChargeMonitorService.chargeReading else ChargeMonitorService.dischargeReading
-        viewLifecycleOwner.lifecycleScope.launch {
-            readingFlow.collect { updateReading(it) }
+        if (isCharge) {
+            // 充电页：仅充电中显示实时读数，未充电时显示空状态（--）
+            viewLifecycleOwner.lifecycleScope.launch {
+                combine(ChargeMonitorService.isCharging, ChargeMonitorService.chargeReading) { charging, r ->
+                    if (charging) r else null
+                }.collect { updateReading(it) }
+            }
+        } else {
+            viewLifecycleOwner.lifecycleScope.launch {
+                ChargeMonitorService.dischargeReading.collect { updateReading(it) }
+            }
         }
 
-        // 充电页显示当前充电状态提示
+        // 充电页：隐藏预计可用，显示充电统计卡片 + 状态提示
         if (isCharge) {
+            binding.dashEstimatedLayout.visibility = View.GONE
+            binding.chargeStatsCard.visibility = View.VISIBLE
             viewLifecycleOwner.lifecycleScope.launch {
                 ChargeMonitorService.isCharging.collect { charging ->
                     binding.statusHint.visibility = if (charging) View.GONE else View.VISIBLE
-                    if (!charging) binding.statusHint.text = "当前未充电，显示上次充电记录"
+                    if (!charging) binding.statusHint.text = "当前未充电，下方为上次充电统计"
+                }
+            }
+            viewLifecycleOwner.lifecycleScope.launch {
+                ChargeMonitorService.chargeStats.collect { stats ->
+                    updateChargeUsage(stats, (ChargeMonitorService.chargeReading.value ?: ChargeMonitorService.dischargeReading.value)?.chargeFullMah ?: 0)
                 }
             }
         }
 
-        // 放电页额外展示"电池使用情况"统计卡片（默认折叠，点击标题展开）
+        // 放电页额外展示"电池使用情况"统计卡片（始终展开，不折叠）
         if (!isCharge) {
             binding.usageCard.visibility = View.VISIBLE
-            var usageExpanded = false
-            binding.usageHeader.setOnClickListener {
-                usageExpanded = !usageExpanded
-                binding.usageContent.visibility = if (usageExpanded) View.VISIBLE else View.GONE
-                binding.usageArrow.text = if (usageExpanded) "▾" else "▸"
-            }
+            binding.usageContent.visibility = View.VISIBLE
+            binding.usageArrow.visibility = View.GONE
             viewLifecycleOwner.lifecycleScope.launch {
                 launch {
                     ChargeMonitorService.dischargeStats.collect { stats ->
@@ -113,6 +128,35 @@ class LiveFragment : Fragment() {
         binding.dashScreenOn.text = String.format(Locale.US, "亮屏 %.1f 小时", screenOnTime)
         binding.dashScreenOff.text = String.format(Locale.US, "息屏 %.1f 小时", screenOffTime)
         binding.dashMixed.text = String.format(Locale.US, "混合 %.1f 小时", mixedTime)
+    }
+
+    /** 更新充电统计卡片：充电完成统计 + 充电速度 */
+    private fun updateChargeUsage(stats: ChargeStats, fullMah: Int) {
+        val totalMah = stats.screenOnMah + stats.screenOffMah
+        val totalSec = stats.screenOnSec + stats.screenOffSec
+
+        val onRate = ratePercentPerHour(stats.screenOnMah, stats.screenOnSec, fullMah)
+        val offRate = ratePercentPerHour(stats.screenOffMah, stats.screenOffSec, fullMah)
+        val mixedRate = ratePercentPerHour(totalMah, totalSec, fullMah)
+
+        binding.chargeTotalValue.text = String.format(Locale.US, "%.0f mAh", totalMah)
+        binding.chargeTotalSub.text = formatDuration(totalSec)
+        binding.chargeStartValue.text = if (stats.startTime > 0) {
+            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(stats.startTime))
+        } else "--"
+        binding.chargeStartSub.text = ""
+
+        binding.chargeOnValue.text = String.format(Locale.US, "%.0f mAh", stats.screenOnMah)
+        binding.chargeOnSub.text = formatDuration(stats.screenOnSec)
+        binding.chargeOffValue.text = String.format(Locale.US, "%.0f mAh", stats.screenOffMah)
+        binding.chargeOffSub.text = formatDuration(stats.screenOffSec)
+
+        binding.chargeRateMixedValue.text = String.format(Locale.US, "%.2f%%/h", mixedRate)
+        binding.chargeRateMixedSub.text = String.format(Locale.US, "%.0f mA", avgMa(totalMah, totalSec))
+        binding.chargeRateOnValue.text = String.format(Locale.US, "%.2f%%/h", onRate)
+        binding.chargeRateOnSub.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOnMah, stats.screenOnSec))
+        binding.chargeRateOffValue.text = String.format(Locale.US, "%.2f%%/h", offRate)
+        binding.chargeRateOffSub.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOffMah, stats.screenOffSec))
     }
 
     private fun ratePercentPerHour(mah: Float, sec: Long, fullMah: Int): Float {

@@ -73,6 +73,9 @@ class ChargeMonitorService : Service() {
         private val _dischargeStats = MutableStateFlow(DischargeStats())
         val dischargeStats: StateFlow<DischargeStats> = _dischargeStats
 
+        private val _chargeStats = MutableStateFlow(ChargeStats())
+        val chargeStats: StateFlow<ChargeStats> = _chargeStats
+
         private val _appUsage = MutableStateFlow<Map<String, Long>>(emptyMap())
         val appUsage: StateFlow<Map<String, Long>> = _appUsage
 
@@ -103,6 +106,18 @@ class ChargeMonitorService : Service() {
             // 清理上次异常退出遗留的进行中会话，并补全历史遗留的空结束电量
             db.sessionDao().closeActiveSessions(System.currentTimeMillis())
             db.sessionDao().repairEndCapacity()
+            // 恢复上一次充电的统计（重启后也能显示上次充电数据）
+            db.sampleDao().getLastChargeStats()?.let { last ->
+                if (_chargeStats.value.startTime == 0L) {
+                    _chargeStats.value = ChargeStats(
+                        screenOnMah = last.screenOnMah,
+                        screenOffMah = last.screenOffMah,
+                        screenOnSec = last.screenOnSec,
+                        screenOffSec = last.screenOffSec,
+                        startTime = last.startTime
+                    )
+                }
+            }
             startSampling()
         }
     }
@@ -179,8 +194,17 @@ class ChargeMonitorService : Service() {
 
         // 按充电/放电分别维护曲线缓冲，状态切换时开启新一段
         if (reading.charging) {
-            if (previousCharging == false) _chargeBuffer.value = emptyList()
+            if (previousCharging == false) {
+                _chargeBuffer.value = emptyList()
+                _chargeStats.value = ChargeStats(startTime = System.currentTimeMillis())
+            }
+            // 重启后首次充电（startTime 未设置）时按已充时长反推开始时间
+            if (_chargeStats.value.startTime == 0L) {
+                val elapsed = (_chargeStats.value.screenOnSec + _chargeStats.value.screenOffSec) * 1000
+                _chargeStats.value = _chargeStats.value.copy(startTime = System.currentTimeMillis() - elapsed)
+            }
             _chargeBuffer.value = (_chargeBuffer.value + sample).takeLast(BUFFER_SIZE)
+            updateChargeStats(reading, screenOn)
         } else {
             if (previousCharging == true) _dischargeBuffer.value = emptyList()
             _dischargeBuffer.value = (_dischargeBuffer.value + sample).takeLast(BUFFER_SIZE)
@@ -253,6 +277,23 @@ class ChargeMonitorService : Service() {
             foreground
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** 累计充电期间屏幕开/关的充入与时长 */
+    private fun updateChargeStats(reading: BatteryReading, screenOn: Boolean) {
+        val mah = reading.currentMa / 3600f
+        val stats = _chargeStats.value
+        _chargeStats.value = if (screenOn) {
+            stats.copy(
+                screenOnMah = stats.screenOnMah + mah,
+                screenOnSec = stats.screenOnSec + 1
+            )
+        } else {
+            stats.copy(
+                screenOffMah = stats.screenOffMah + mah,
+                screenOffSec = stats.screenOffSec + 1
+            )
         }
     }
 

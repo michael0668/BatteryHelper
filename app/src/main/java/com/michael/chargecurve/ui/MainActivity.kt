@@ -67,7 +67,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             transaction.add(R.id.fragmentContainer, fragment, tag)
         }
-        transaction.commit()
+        // 同步执行，避免 showTab 被连续触发时异步 commit 竞态导致重复 add
+        transaction.commitNow()
     }
 
     private fun requestNotificationPermission() {

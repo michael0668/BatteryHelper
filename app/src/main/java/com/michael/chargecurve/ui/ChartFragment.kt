@@ -1,8 +1,9 @@
 package com.michael.chargecurve.ui
 
-import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -17,6 +18,7 @@ import com.michael.chargecurve.databinding.FragmentChartBinding
 import com.michael.chargecurve.service.ChargeMonitorService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * 曲线图页：5 个指标独立曲线，顶部可切换充电/放电数据源。
@@ -33,6 +35,8 @@ class ChartFragment : Fragment() {
     private lateinit var sections: Map<Metric, Section>
     private var isCharge = true
     private var bufferJob: Job? = null
+    private val chips = mutableListOf<Chip>()
+    private var updatingChips = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -59,9 +63,9 @@ class ChartFragment : Fragment() {
             ChartHelper.setup(s.chart, metric.unit)
         }
 
-        // 指标多选 chips（从持久化恢复上次选择）
+        // 指标多选 chips（从统一配置恢复）
         selectedMetrics.clear()
-        selectedMetrics.addAll(loadSelection())
+        selectedMetrics.addAll(ChartPrefs.loadSelection(requireContext()))
         Metric.values().forEach { metric ->
             val chip = Chip(requireContext()).apply {
                 id = View.generateViewId()
@@ -69,11 +73,13 @@ class ChartFragment : Fragment() {
                 isCheckable = true
                 isChecked = metric in selectedMetrics
                 setOnCheckedChangeListener { _, checked ->
+                    if (updatingChips) return@setOnCheckedChangeListener
                     if (checked) selectedMetrics.add(metric) else selectedMetrics.remove(metric)
-                    saveSelection()
+                    ChartPrefs.saveSelection(requireContext(), selectedMetrics)
                     render()
                 }
             }
+            chips.add(chip)
             binding.metricChips.addView(chip)
         }
 
@@ -90,8 +96,38 @@ class ChartFragment : Fragment() {
             override fun onTabReselected(tab: TabLayout.Tab?) {}
         })
 
-        // 默认选中放电标签（放电数据更常见），select 会触发 onTabSelected 完成订阅
-        binding.chartTabs.getTabAt(1)?.select()
+        // 根据当前是否充电自动选择充电/放电曲线（select 会触发 onTabSelected 完成订阅）
+        val defaultTab = if (ChargeMonitorService.isCharging.value) 0 else 1
+        binding.chartTabs.getTabAt(defaultTab)?.select()
+
+        // 充电状态变化时自动跟随切换
+        viewLifecycleOwner.lifecycleScope.launch {
+            ChargeMonitorService.isCharging.collect { charging ->
+                val target = if (charging) 0 else 1
+                if (binding.chartTabs.selectedTabPosition != target) {
+                    binding.chartTabs.getTabAt(target)?.select()
+                }
+            }
+        }
+
+        // 非曲线图区域左右滑动切换充电/放电
+        setupSwipeSwitch()
+    }
+
+    /** 非曲线图区域左右滑动切换充电/放电 */
+    private fun setupSwipeSwitch() {
+        binding.root.chartViews = listOf(
+            binding.chartPower, binding.chartVoltage, binding.chartCurrent,
+            binding.chartTemp, binding.chartCapacity
+        )
+        binding.root.onSwipeLeft = { switchTab(1) }   // 左滑 → 放电
+        binding.root.onSwipeRight = { switchTab(0) }  // 右滑 → 充电
+    }
+
+    private fun switchTab(target: Int) {
+        if (binding.chartTabs.selectedTabPosition != target) {
+            binding.chartTabs.getTabAt(target)?.select()
+        }
     }
 
     private fun subscribeBuffer() {
@@ -119,30 +155,33 @@ class ChartFragment : Fragment() {
         }
     }
 
-    /** 从 SharedPreferences 恢复上次勾选的指标，无记录时默认全选 */
-    private fun loadSelection(): Set<Metric> {
-        val prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val selected = prefs.getStringSet(PREFS_KEY_SELECTED, null)
-        return if (selected.isNullOrEmpty()) {
-            Metric.values().toSet()
-        } else {
-            Metric.values().filter { it.name in selected }.toSet()
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden) {
+            reloadSelection()
+            // 显示时根据当前充电状态重新选择对应曲线（充电/放电）
+            val target = if (ChargeMonitorService.isCharging.value) 0 else 1
+            if (binding.chartTabs.selectedTabPosition != target) {
+                binding.chartTabs.getTabAt(target)?.select()
+            }
         }
     }
 
-    private fun saveSelection() {
-        val prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putStringSet(PREFS_KEY_SELECTED, selectedMetrics.map { it.name }.toSet()).apply()
+    /** 重新从统一配置加载筛选并刷新 chips（其它页面修改筛选后同步） */
+    private fun reloadSelection() {
+        updatingChips = true
+        selectedMetrics.clear()
+        selectedMetrics.addAll(ChartPrefs.loadSelection(requireContext()))
+        chips.forEachIndexed { i, chip ->
+            chip.isChecked = Metric.values()[i] in selectedMetrics
+        }
+        updatingChips = false
+        render()
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
         bufferJob?.cancel()
         _binding = null
-    }
-
-    companion object {
-        private const val PREFS_NAME = "chart_prefs"
-        private const val PREFS_KEY_SELECTED = "selected_metrics"
     }
 }
