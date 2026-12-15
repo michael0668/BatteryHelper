@@ -223,9 +223,9 @@ class ChargeMonitorService : Service() {
 
         // 节流任务：每 5 秒刷新通知栏、采集前台应用
         sampleCount++
-        if (sampleCount % 5 == 0) {
+        if (sampleCount % 10 == 0) {
             if (!reading.charging) {
-                trackForegroundApp(5)
+                trackForegroundApp(10)
             }
             updateNotification(reading)
         }

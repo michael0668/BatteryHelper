@@ -25,11 +25,12 @@ object BatteryReader {
 
     /** 读取一次电池数据，失败返回 null */
     fun read(): BatteryReading? {
-        val raw = runRoot(
-            "cat ${BATTERY_DIR}current_now ${BATTERY_DIR}voltage_now " +
-                "${BATTERY_DIR}temp ${BATTERY_DIR}capacity ${BATTERY_DIR}status " +
-                "${BATTERY_DIR}charge_full"
-        ) ?: return null
+        // 用 shell 内置 read 读取节点，避免每次采样 fork cat 进程
+        val d = BATTERY_DIR
+        val cmd = "read a < ${d}current_now; read b < ${d}voltage_now; read c < ${d}temp; " +
+            "read e < ${d}capacity; read f < ${d}status; read g < ${d}charge_full; " +
+            "printf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n' \"\$a\" \"\$b\" \"\$c\" \"\$e\" \"\$f\" \"\$g\""
+        val raw = runRoot(cmd) ?: return null
 
         val lines = raw.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.size < 6) return null

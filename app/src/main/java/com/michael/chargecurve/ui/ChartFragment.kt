@@ -170,7 +170,14 @@ class ChartFragment : Fragment() {
             val target = if (ChargeMonitorService.isCharging.value) 0 else 1
             if (binding.chartTabs.selectedTabPosition != target) {
                 binding.chartTabs.getTabAt(target)?.select()
+            } else {
+                // 未切换 tab 时手动恢复订阅
+                subscribeBuffer()
             }
+        } else {
+            // 页面不可见时暂停订阅与渲染，省电
+            bufferJob?.cancel()
+            bufferJob = null
         }
     }
 
