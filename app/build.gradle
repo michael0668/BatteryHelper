@@ -4,6 +4,13 @@ plugins {
     id 'kotlin-kapt'
 }
 
+// 从 local.properties 读取 release 签名配置（不提交到 git）
+def localProps = new Properties()
+def localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+
 android {
     namespace 'com.michael.chargecurve'
     compileSdk 34
@@ -16,10 +23,22 @@ android {
         versionName "1.0"
     }
 
+    signingConfigs {
+        release {
+            if (localProps['RELEASE_STORE_FILE']) {
+                storeFile file(localProps['RELEASE_STORE_FILE'])
+                storePassword localProps['RELEASE_STORE_PASSWORD']
+                keyAlias localProps['RELEASE_KEY_ALIAS']
+                keyPassword localProps['RELEASE_KEY_PASSWORD']
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
         }
     }
 
