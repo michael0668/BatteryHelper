@@ -1,0 +1,11 @@
+<resources>
+    <!-- 电池监控 App 固定深色主题：夜间不刺眼、OLED 更省电 -->
+    <style name="Theme.ChargeCurve" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorPrimaryDark">@color/primary_dark</item>
+        <item name="colorSecondary">@color/accent</item>
+        <item name="android:colorBackground">@color/background</item>
+        <item name="colorSurface">@color/surface</item>
+        <item name="android:windowBackground">@color/background</item>
+    </style>
+</resources>

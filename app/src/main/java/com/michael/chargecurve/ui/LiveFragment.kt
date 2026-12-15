@@ -1,0 +1,201 @@
+package com.michael.chargecurve.ui
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.michael.chargecurve.battery.BatteryReading
+import com.michael.chargecurve.databinding.FragmentLiveBinding
+import com.michael.chargecurve.service.ChargeMonitorService
+import com.michael.chargecurve.service.DischargeStats
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * 充电/放电标签页：仪表盘 + 实时读数 +（放电页）电池使用情况统计。
+ */
+class LiveFragment : Fragment() {
+
+    private var _binding: FragmentLiveBinding? = null
+    private val binding get() = _binding!!
+
+    private val isCharge: Boolean get() = requireArguments().getBoolean(ARG_IS_CHARGE)
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentLiveBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        val readingFlow = if (isCharge) ChargeMonitorService.chargeReading else ChargeMonitorService.dischargeReading
+        viewLifecycleOwner.lifecycleScope.launch {
+            readingFlow.collect { updateReading(it) }
+        }
+
+        // 充电页显示当前充电状态提示
+        if (isCharge) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                ChargeMonitorService.isCharging.collect { charging ->
+                    binding.statusHint.visibility = if (charging) View.GONE else View.VISIBLE
+                    if (!charging) binding.statusHint.text = "当前未充电，显示上次充电记录"
+                }
+            }
+        }
+
+        // 放电页额外展示"电池使用情况"统计卡片（默认折叠，点击标题展开）
+        if (!isCharge) {
+            binding.usageCard.visibility = View.VISIBLE
+            var usageExpanded = false
+            binding.usageHeader.setOnClickListener {
+                usageExpanded = !usageExpanded
+                binding.usageContent.visibility = if (usageExpanded) View.VISIBLE else View.GONE
+                binding.usageArrow.text = if (usageExpanded) "▾" else "▸"
+            }
+            viewLifecycleOwner.lifecycleScope.launch {
+                launch {
+                    ChargeMonitorService.dischargeStats.collect { stats ->
+                        val r = ChargeMonitorService.dischargeReading.value
+                        updateUsage(stats, r?.chargeFullMah ?: 0, r?.capacity ?: 0)
+                    }
+                }
+                launch {
+                    ChargeMonitorService.appUsage.collect { usage ->
+                        val stats = ChargeMonitorService.dischargeStats.value
+                        updateAppUsage(
+                            usage,
+                            stats.screenOnSec + stats.screenOffSec,
+                            stats.screenOnMah + stats.screenOffMah
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateUsage(stats: DischargeStats, fullMah: Int, capacity: Int) {
+        val totalMah = stats.screenOnMah + stats.screenOffMah
+        val totalSec = stats.screenOnSec + stats.screenOffSec
+
+        val onRate = ratePercentPerHour(stats.screenOnMah, stats.screenOnSec, fullMah)
+        val offRate = ratePercentPerHour(stats.screenOffMah, stats.screenOffSec, fullMah)
+        val mixedRate = ratePercentPerHour(totalMah, totalSec, fullMah)
+
+        // 电池使用情况（网格卡片）
+        binding.usageTotalPercent.text = String.format(Locale.US, "%.1f%%", percentOf(totalMah, fullMah))
+        binding.usageTotalDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(totalSec), totalMah)
+        binding.usageOnPercent.text = String.format(Locale.US, "%.1f%%", percentOf(stats.screenOnMah, fullMah))
+        binding.usageOnDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(stats.screenOnSec), stats.screenOnMah)
+        binding.usageOffPercent.text = String.format(Locale.US, "%.1f%%", percentOf(stats.screenOffMah, fullMah))
+        binding.usageOffDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(stats.screenOffSec), stats.screenOffMah)
+
+        // 放电速度（%/h + 平均电流）
+        binding.rateMixedPercent.text = String.format(Locale.US, "%.2f%%/h", mixedRate)
+        binding.rateMixedMa.text = String.format(Locale.US, "%.0f mA", avgMa(totalMah, totalSec))
+        binding.rateOnPercent.text = String.format(Locale.US, "%.2f%%/h", onRate)
+        binding.rateOnMa.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOnMah, stats.screenOnSec))
+        binding.rateOffPercent.text = String.format(Locale.US, "%.2f%%/h", offRate)
+        binding.rateOffMa.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOffMah, stats.screenOffSec))
+
+        // 顶部仪表盘预估时间
+        val screenOnTime = if (onRate > 0) capacity / onRate else 0f
+        val screenOffTime = if (offRate > 0) capacity / offRate else 0f
+        val mixedTime = if (mixedRate > 0) capacity / mixedRate else 0f
+        binding.dashScreenOn.text = String.format(Locale.US, "亮屏 %.1f 小时", screenOnTime)
+        binding.dashScreenOff.text = String.format(Locale.US, "息屏 %.1f 小时", screenOffTime)
+        binding.dashMixed.text = String.format(Locale.US, "混合 %.1f 小时", mixedTime)
+    }
+
+    private fun ratePercentPerHour(mah: Float, sec: Long, fullMah: Int): Float {
+        if (fullMah <= 0 || sec <= 0) return 0f
+        return (mah / fullMah) / (sec / 3600f) * 100f
+    }
+
+    private fun percentOf(mah: Float, fullMah: Int): Float {
+        if (fullMah <= 0) return 0f
+        return mah / fullMah * 100f
+    }
+
+    private fun avgMa(mah: Float, sec: Long): Float {
+        if (sec <= 0) return 0f
+        return mah * 3600f / sec
+    }
+
+    private fun formatDuration(sec: Long): String {
+        val m = sec / 60
+        val s = sec % 60
+        return if (m > 0) "${m}分${s}秒" else "${s}秒"
+    }
+
+    /** 按前台时长占比估算各应用耗电并展示前 10 名 */
+    private fun updateAppUsage(usage: Map<String, Long>, totalSec: Long, totalMah: Float) {
+        binding.appUsageContainer.removeAllViews()
+        if (totalSec <= 0 || usage.isEmpty()) return
+
+        val pm = requireContext().packageManager
+        val sorted = usage.entries.sortedByDescending { it.value }.take(10)
+        for ((pkg, sec) in sorted) {
+            val label = try {
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            } catch (e: Exception) {
+                pkg
+            }
+            val mah = sec.toFloat() / totalSec * totalMah
+            val percent = sec.toFloat() / totalSec * 100
+
+            val row = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            row.addView(TextView(requireContext()).apply {
+                text = label
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(TextView(requireContext()).apply {
+                text = String.format(Locale.US, "%.1f mAh (%.0f%%)", mah, percent)
+                textSize = 13f
+            })
+            binding.appUsageContainer.addView(row)
+        }
+    }
+
+    private fun updateReading(r: BatteryReading?) {
+        binding.valuePower.text = r?.let { String.format(Locale.US, "%.1fW", it.powerMw / 1000f) } ?: "--"
+        binding.valueVoltage.text = r?.let { String.format(Locale.US, "%.2fV", it.voltageMv / 1000f) } ?: "--"
+        binding.valueCurrent.text = r?.let { String.format(Locale.US, "%.0fmA", it.currentMa.toFloat()) } ?: "--"
+        binding.valueTemp.text = r?.let { String.format(Locale.US, "%.1f℃", it.tempC) } ?: "--"
+        binding.valueCapacity.text = r?.let { "${it.capacity}%" } ?: "--"
+
+        binding.progressPower.progress = r?.let { Metric.POWER.progress(it.powerMw / 1000f) } ?: 0
+        binding.progressVoltage.progress = r?.let { Metric.VOLTAGE.progress(it.voltageMv / 1000f) } ?: 0
+        binding.progressCurrent.progress = r?.let { Metric.CURRENT.progress(it.currentMa.toFloat()) } ?: 0
+        binding.progressTemp.progress = r?.let { Metric.TEMP.progress(it.tempC) } ?: 0
+        binding.progressCapacity.progress = r?.let { Metric.CAPACITY.progress(it.capacity.toFloat()) } ?: 0
+
+        // 电量圆环
+        binding.capacityRing.progress = r?.capacity ?: 0
+        binding.capacityText.text = r?.let { "${it.capacity}%" } ?: "--%"
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+
+    companion object {
+        private const val ARG_IS_CHARGE = "is_charge"
+
+        fun newInstance(isCharge: Boolean): LiveFragment = LiveFragment().apply {
+            arguments = Bundle().apply { putBoolean(ARG_IS_CHARGE, isCharge) }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 电池轮廓（白色描边） -->
+    <path
+        android:pathData="M44,34 h20 a6,6 0 0 1 6,6 v40 a6,6 0 0 1 -6,6 h-20 a6,6 0 0 1 -6,-6 v-40 a6,6 0 0 1 6,-6 z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:fillColor="#00000000"
+        android:strokeLineJoin="round" />
+    <!-- 电池正极 -->
+    <path
+        android:pathData="M48,26 h12 a2,2 0 0 1 2,2 v6 h-16 v-6 a2,2 0 0 1 2,-2 z"
+        android:fillColor="#FFFFFF" />
+    <!-- 上升曲线（青色） -->
+    <path
+        android:pathData="M44,74 L49,64 L55,68 L61,56 L66,52"
+        android:strokeColor="#26C6DA"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+</vector>

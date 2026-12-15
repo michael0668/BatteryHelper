@@ -1,0 +1,310 @@
+package com.michael.chargecurve.service
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.michael.chargecurve.R
+import com.michael.chargecurve.battery.BatteryReader
+import com.michael.chargecurve.battery.BatteryReading
+import com.michael.chargecurve.data.ChargeDatabase
+import com.michael.chargecurve.data.Sample
+import com.michael.chargecurve.data.Session
+import com.michael.chargecurve.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.util.Locale
+
+/**
+ * 前台采集服务。以固定间隔通过 root 读取电池数据，写入数据库，
+ * 并通过 companion 的 StateFlow 向界面暴露实时数据。
+ */
+class ChargeMonitorService : Service() {
+
+    companion object {
+        private const val CHANNEL_ID = "charge_monitor"
+        private const val NOTIFICATION_ID = 1
+
+        /** 采样间隔 */
+        const val SAMPLE_INTERVAL_MS = 1000L
+
+        /** 内存缓冲保留的采样点数（约 10 分钟 @1s） */
+        const val BUFFER_SIZE = 600
+
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning
+
+        private val _isCharging = MutableStateFlow(false)
+        val isCharging: StateFlow<Boolean> = _isCharging
+
+        private val _chargeReading = MutableStateFlow<BatteryReading?>(null)
+        val chargeReading: StateFlow<BatteryReading?> = _chargeReading
+
+        private val _dischargeReading = MutableStateFlow<BatteryReading?>(null)
+        val dischargeReading: StateFlow<BatteryReading?> = _dischargeReading
+
+        private val _chargeBuffer = MutableStateFlow<List<Sample>>(emptyList())
+        val chargeBuffer: StateFlow<List<Sample>> = _chargeBuffer
+
+        private val _dischargeBuffer = MutableStateFlow<List<Sample>>(emptyList())
+        val dischargeBuffer: StateFlow<List<Sample>> = _dischargeBuffer
+
+        private val _currentSession = MutableStateFlow<Session?>(null)
+        val currentSession: StateFlow<Session?> = _currentSession
+
+        private val _dischargeStats = MutableStateFlow(DischargeStats())
+        val dischargeStats: StateFlow<DischargeStats> = _dischargeStats
+
+        private val _appUsage = MutableStateFlow<Map<String, Long>>(emptyMap())
+        val appUsage: StateFlow<Map<String, Long>> = _appUsage
+
+        fun start(context: Context) {
+            val intent = Intent(context, ChargeMonitorService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, ChargeMonitorService::class.java))
+        }
+    }
+
+    private val db by lazy { ChargeDatabase.get(this) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val powerManager by lazy { getSystemService(PowerManager::class.java) }
+    private val usageStatsManager by lazy { getSystemService(UsageStatsManager::class.java) }
+    private var activeSessionId: Long? = null
+    private var previousCharging: Boolean? = null
+    private var sampleCount = 0
+    private val appUsageSec = mutableMapOf<String, Long>()
+
+    override fun onCreate() {
+        super.onCreate()
+        startForegroundCompat()
+        _isRunning.value = true
+        scope.launch {
+            // 清理上次异常退出遗留的进行中会话，并补全历史遗留的空结束电量
+            db.sessionDao().closeActiveSessions(System.currentTimeMillis())
+            db.sessionDao().repairEndCapacity()
+            startSampling()
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onDestroy() {
+        _isRunning.value = false
+        scope.cancel()
+        // 结束进行中的会话（同步落库，避免数据丢失）
+        runBlocking(Dispatchers.IO) { finishActiveSession() }
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startSampling() {
+        scope.launch {
+            while (isActive) {
+                val reading = BatteryReader.read()
+                if (reading != null) {
+                    handleReading(reading)
+                }
+                delay(SAMPLE_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun handleReading(reading: BatteryReading) {
+        // 更新对应状态的实时读数与充电状态
+        _isCharging.value = reading.charging
+        if (reading.charging) _chargeReading.value = reading
+        else _dischargeReading.value = reading
+
+        // 会话管理：充电、放电都记录。以"放电→充电"转变作为新会话起点，
+        // 一个会话覆盖一次充电及后续放电，直到下一次开始充电。
+        val startedCharging = previousCharging == false && reading.charging
+        if (startedCharging) {
+            finishActiveSession()
+        }
+        // 充电→放电转变时重置本次放电统计与前台应用统计
+        if (previousCharging == true && !reading.charging) {
+            _dischargeStats.value = DischargeStats()
+            appUsageSec.clear()
+            _appUsage.value = emptyMap()
+        }
+        if (activeSessionId == null) {
+            val session = Session(
+                startTime = System.currentTimeMillis(),
+                endTime = null,
+                startCapacity = reading.capacity,
+                endCapacity = null,
+                startTempC = reading.tempC
+            )
+            activeSessionId = db.sessionDao().insert(session)
+            _currentSession.value = session.copy(id = activeSessionId!!)
+        }
+
+        val sessionId = activeSessionId ?: return
+
+        val screenOn = powerManager.isInteractive
+        val sample = Sample(
+            sessionId = sessionId,
+            timestamp = System.currentTimeMillis(),
+            voltageMv = reading.voltageMv,
+            currentMa = reading.currentMa,
+            powerMw = reading.powerMw,
+            tempC = reading.tempC,
+            capacity = reading.capacity,
+            charging = reading.charging,
+            screenOn = screenOn
+        )
+        db.sampleDao().insert(sample)
+
+        // 按充电/放电分别维护曲线缓冲，状态切换时开启新一段
+        if (reading.charging) {
+            if (previousCharging == false) _chargeBuffer.value = emptyList()
+            _chargeBuffer.value = (_chargeBuffer.value + sample).takeLast(BUFFER_SIZE)
+        } else {
+            if (previousCharging == true) _dischargeBuffer.value = emptyList()
+            _dischargeBuffer.value = (_dischargeBuffer.value + sample).takeLast(BUFFER_SIZE)
+            updateDischargeStats(reading, screenOn)
+        }
+
+        previousCharging = reading.charging
+
+        // 节流任务：每 5 秒刷新通知栏、采集前台应用
+        sampleCount++
+        if (sampleCount % 5 == 0) {
+            if (!reading.charging) {
+                trackForegroundApp(5)
+            }
+            updateNotification(reading)
+        }
+    }
+
+    /** 点击通知跳转回主界面 */
+    private fun contentPendingIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    /** 更新前台通知，实时显示电量、功率、电流、温度 */
+    private fun updateNotification(reading: BatteryReading) {
+        val nm = getSystemService(NotificationManager::class.java)
+        val title = if (reading.charging) "充电中 ${reading.capacity}%" else "放电中 ${reading.capacity}%"
+        val text = String.format(
+            Locale.US, "功率 %.1fW · 电流 %dmA · 温度 %.1f℃",
+            reading.powerMw / 1000f, reading.currentMa, reading.tempC
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentPendingIntent())
+            .build()
+        nm.notify(NOTIFICATION_ID, notification)
+    }
+
+    /** 累计前台应用的运行时长（每 [seconds] 秒记一次） */
+    private fun trackForegroundApp(seconds: Long) {
+        val pkg = getForegroundPackage() ?: return
+        appUsageSec[pkg] = (appUsageSec[pkg] ?: 0) + seconds
+        _appUsage.value = appUsageSec.toMap()
+    }
+
+    /** 通过 UsageStatsManager 查询当前前台应用包名 */
+    private fun getForegroundPackage(): String? {
+        return try {
+            val endTime = System.currentTimeMillis()
+            val beginTime = endTime - 10_000
+            val events = usageStatsManager.queryEvents(beginTime, endTime)
+            val event = UsageEvents.Event()
+            var foreground: String? = null
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                    foreground = event.packageName
+                }
+            }
+            foreground
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** 累计放电期间屏幕开/关的耗电与时长 */
+    private fun updateDischargeStats(reading: BatteryReading, screenOn: Boolean) {
+        val mah = reading.currentMa / 3600f
+        val stats = _dischargeStats.value
+        _dischargeStats.value = if (screenOn) {
+            stats.copy(
+                screenOnMah = stats.screenOnMah + mah,
+                screenOnSec = stats.screenOnSec + 1
+            )
+        } else {
+            stats.copy(
+                screenOffMah = stats.screenOffMah + mah,
+                screenOffSec = stats.screenOffSec + 1
+            )
+        }
+    }
+
+    private suspend fun finishActiveSession() {
+        val id = activeSessionId ?: return
+        activeSessionId = null
+        val session = db.sessionDao().getById(id) ?: return
+        val last = db.sampleDao().getLast(id)
+        db.sessionDao().update(
+            session.copy(
+                endTime = System.currentTimeMillis(),
+                endCapacity = last?.capacity ?: session.startCapacity
+            )
+        )
+        _currentSession.value = null
+    }
+
+    private fun startForegroundCompat() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
+        )
+
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentText(getString(R.string.notification_text))
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setOngoing(true)
+            .setContentIntent(contentPendingIntent())
+            .build()
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+}

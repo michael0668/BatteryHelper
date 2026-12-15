@@ -1,0 +1,17 @@
+package com.michael.chargecurve.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+/**
+ * 一次充电会话。从检测到充电开始，到断开充电或充满结束。
+ */
+@Entity(tableName = "sessions")
+data class Session(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startTime: Long,
+    val endTime: Long?,
+    val startCapacity: Int,
+    val endCapacity: Int?,
+    val startTempC: Float
+)

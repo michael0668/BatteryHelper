@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">电池助手</string>
+    <string name="tab_charge">充电</string>
+    <string name="tab_discharge">放电</string>
+    <string name="tab_chart">曲线图</string>
+    <string name="tab_history">历史</string>
+    <string name="notification_title">正在记录充电数据</string>
+    <string name="notification_text">实时采样电池电压、电流、温度与电量</string>
+    <string name="no_history">暂无历史充电记录</string>
+    <string name="session_ongoing">进行中</string>
+    <string name="session_finished">已完成</string>
+    <string name="metric_power">功率</string>
+    <string name="metric_voltage">电压</string>
+    <string name="metric_current">电流</string>
+    <string name="metric_temp">温度</string>
+    <string name="metric_capacity">电量</string>
+</resources>

@@ -1,0 +1,86 @@
+package com.michael.chargecurve.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SampleDao {
+
+    @Insert
+    suspend fun insert(sample: Sample): Long
+
+    /** 按时间升序返回某会话全部采样点（历史曲线） */
+    @Query("SELECT * FROM samples WHERE sessionId = :sessionId ORDER BY timestamp ASC")
+    suspend fun getBySession(sessionId: Long): List<Sample>
+
+    /** 观察某会话最近 [limit] 条采样点 */
+    @Query("SELECT * FROM samples WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT :limit")
+    fun observeLatest(sessionId: Long, limit: Int): Flow<List<Sample>>
+
+    /** 某会话最近一条采样点（用于结束会话时记录末态） */
+    @Query("SELECT * FROM samples WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT 1")
+    suspend fun getLast(sessionId: Long): Sample?
+
+    /** 单会话充放电统计（充电/放电 mAh、屏幕开/关秒数） */
+    @Query("""
+        SELECT sessionId,
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah,
+               COALESCE(SUM(CASE WHEN screenOn = 1 THEN 1 ELSE 0 END), 0) AS screenOnSec,
+               COALESCE(SUM(CASE WHEN screenOn = 0 THEN 1 ELSE 0 END), 0) AS screenOffSec
+        FROM samples
+        WHERE sessionId = :sessionId
+        GROUP BY sessionId
+    """)
+    suspend fun getStats(sessionId: Long): SessionStats?
+
+    /** 观察全部会话的充放电统计（随采样表变化自动刷新） */
+    @Query("""
+        SELECT sessionId,
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah,
+               COALESCE(SUM(CASE WHEN screenOn = 1 THEN 1 ELSE 0 END), 0) AS screenOnSec,
+               COALESCE(SUM(CASE WHEN screenOn = 0 THEN 1 ELSE 0 END), 0) AS screenOffSec
+        FROM samples
+        GROUP BY sessionId
+    """)
+    fun observeAllStats(): Flow<List<SessionStats>>
+
+    /** 按天聚合的充放电量（本地时区） */
+    @Query("""
+        SELECT date(timestamp / 1000, 'unixepoch', 'localtime') AS period,
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah
+        FROM samples
+        GROUP BY period
+        ORDER BY period ASC
+    """)
+    suspend fun getDailyStats(): List<PeriodStats>
+
+    /** 按周聚合的充放电量 */
+    @Query("""
+        SELECT strftime('%Y-%W', timestamp / 1000, 'unixepoch', 'localtime') AS period,
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah
+        FROM samples
+        GROUP BY period
+        ORDER BY period ASC
+    """)
+    suspend fun getWeeklyStats(): List<PeriodStats>
+
+    /** 按月聚合的充放电量 */
+    @Query("""
+        SELECT strftime('%Y-%m', timestamp / 1000, 'unixepoch', 'localtime') AS period,
+               COALESCE(SUM(CASE WHEN charging = 1 THEN currentMa ELSE 0 END), 0) / 3600.0 AS chargeMah,
+               COALESCE(SUM(CASE WHEN charging = 0 THEN currentMa ELSE 0 END), 0) / 3600.0 AS dischargeMah
+        FROM samples
+        GROUP BY period
+        ORDER BY period ASC
+    """)
+    suspend fun getMonthlyStats(): List<PeriodStats>
+
+    @Query("DELETE FROM samples WHERE sessionId = :sessionId")
+    suspend fun deleteBySession(sessionId: Long)
+}

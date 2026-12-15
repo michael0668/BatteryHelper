@@ -1,0 +1,138 @@
+package com.michael.chargecurve.ui
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.github.mikephil.charting.charts.LineChart
+import com.google.android.material.chip.Chip
+import com.michael.chargecurve.data.ChargeDatabase
+import com.michael.chargecurve.data.Sample
+import com.michael.chargecurve.data.SessionStats
+import com.michael.chargecurve.databinding.FragmentHistoryDetailBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+class HistoryDetailFragment : Fragment() {
+
+    private data class Section(val container: View, val title: TextView, val chart: LineChart)
+
+    private var _binding: FragmentHistoryDetailBinding? = null
+    private val binding get() = _binding!!
+
+    private val selectedMetrics = Metric.values().toMutableSet()
+    private var allSamples: List<Sample> = emptyList()
+    private lateinit var sections: Map<Metric, Section>
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentHistoryDetailBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        sections = mapOf(
+            Metric.POWER to Section(binding.sectionPower, binding.titlePower, binding.chartPower),
+            Metric.VOLTAGE to Section(binding.sectionVoltage, binding.titleVoltage, binding.chartVoltage),
+            Metric.CURRENT to Section(binding.sectionCurrent, binding.titleCurrent, binding.chartCurrent),
+            Metric.TEMP to Section(binding.sectionTemp, binding.titleTemp, binding.chartTemp),
+            Metric.CAPACITY to Section(binding.sectionCapacity, binding.titleCapacity, binding.chartCapacity)
+        )
+        Metric.values().forEach { metric ->
+            val s = sections.getValue(metric)
+            s.title.text = "${getString(metric.labelRes)} (${metric.unit})"
+            ChartHelper.setup(s.chart, metric.unit)
+        }
+
+        Metric.values().forEach { metric ->
+            val chip = Chip(requireContext()).apply {
+                id = View.generateViewId()
+                text = getString(metric.labelRes)
+                isCheckable = true
+                isChecked = true
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) selectedMetrics.add(metric) else selectedMetrics.remove(metric)
+                    render()
+                }
+            }
+            binding.metricChips.addView(chip)
+        }
+
+        val sessionId = requireArguments().getLong(ARG_SESSION_ID)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val db = ChargeDatabase.get(requireContext())
+            val (list, stats) = withContext(Dispatchers.IO) {
+                val samples = db.sampleDao().getBySession(sessionId)
+                val s = db.sampleDao().getStats(sessionId)
+                samples to s
+            }
+            allSamples = downsample(list)
+            render()
+            stats?.let { showStats(it) }
+        }
+    }
+
+    private fun render() {
+        Metric.values().forEach { metric ->
+            val s = sections.getValue(metric)
+            if (metric in selectedMetrics) {
+                s.container.visibility = View.VISIBLE
+                ChartHelper.render(s.chart, allSamples, metric, ChartHelper.color(requireContext(), metric))
+            } else {
+                s.container.visibility = View.GONE
+            }
+        }
+    }
+
+    /** 抽样到最多 [max] 个点，避免历史数据过大导致卡顿 */
+    private fun downsample(list: List<Sample>, max: Int = 2000): List<Sample> {
+        if (list.size <= max) return list
+        val step = list.size.toDouble() / max
+        val result = ArrayList<Sample>(max)
+        var i = 0.0
+        while (result.size < max) {
+            result.add(list[i.toInt()])
+            i += step
+        }
+        return result
+    }
+
+    private fun showStats(stats: SessionStats) {
+        val screenOn = formatDuration(stats.screenOnSec)
+        val screenOff = formatDuration(stats.screenOffSec)
+        binding.statsText.text = String.format(
+            Locale.US,
+            "充电 %.0f mAh · 放电 %.0f mAh\n亮屏 %s · 息屏 %s",
+            stats.chargeMah, stats.dischargeMah, screenOn, screenOff
+        )
+    }
+
+    private fun formatDuration(sec: Long): String {
+        val m = sec / 60
+        val s = sec % 60
+        return if (m > 0) "${m}分${s}秒" else "${s}秒"
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+
+    companion object {
+        private const val ARG_SESSION_ID = "session_id"
+
+        fun newInstance(sessionId: Long): HistoryDetailFragment = HistoryDetailFragment().apply {
+            arguments = Bundle().apply { putLong(ARG_SESSION_ID, sessionId) }
+        }
+    }
+}

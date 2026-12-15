@@ -1,0 +1,17 @@
+<resources>
+    <!-- 主题色 -->
+    <color name="primary">#4C9EF0</color>
+    <color name="primary_dark">#2E7DD1</color>
+    <color name="accent">#26C6DA</color>
+    <color name="background">#121212</color>
+    <color name="surface">#1E1E1E</color>
+    <color name="text_primary">#E0E0E0</color>
+    <color name="text_secondary">#9E9E9E</color>
+
+    <!-- 指标色（深色背景上调亮，更醒目） -->
+    <color name="power">#FF6B6B</color>
+    <color name="voltage">#5BA8FF</color>
+    <color name="current">#66BB6A</color>
+    <color name="temp">#FFA726</color>
+    <color name="capacity">#BA68C8</color>
+</resources>
