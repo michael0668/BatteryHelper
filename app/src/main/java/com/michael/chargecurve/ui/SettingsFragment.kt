@@ -66,6 +66,12 @@ class SettingsFragment : Fragment() {
             }
             SettingsPrefs.setScreenOffInterval(requireContext(), ms)
         }
+
+        // 双芯电池开关
+        binding.dualCellSwitch.isChecked = SettingsPrefs.isDualCell(requireContext())
+        binding.dualCellSwitch.setOnCheckedChangeListener { _, checked ->
+            SettingsPrefs.setDualCell(requireContext(), checked)
+        }
     }
 
     override fun onDestroyView() {

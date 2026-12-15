@@ -54,43 +54,58 @@
             </FrameLayout>
 
             <LinearLayout
-                android:id="@+id/dashEstimatedLayout"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="16dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
+                <LinearLayout
+                    android:id="@+id/dashEstimatedLayout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="预计可用"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/dashScreenOn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="亮屏 --"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/dashScreenOff"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="息屏 --"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/dashMixed"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="混合 --"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
                 <TextView
+                    android:id="@+id/cycleCountText"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="预计可用"
+                    android:layout_marginTop="8dp"
+                    android:text="循环次数 --"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/dashScreenOn"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="亮屏 --"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/dashScreenOff"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="息屏 --"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/dashMixed"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="混合 --"
-                    android:textSize="14sp" />
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

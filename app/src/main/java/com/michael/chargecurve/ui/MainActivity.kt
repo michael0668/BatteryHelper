@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
 import com.michael.chargecurve.R
 import com.michael.chargecurve.battery.BatteryReader
@@ -28,8 +29,19 @@ class MainActivity : AppCompatActivity() {
 
         binding.bottomNav.setOnItemSelectedListener { item ->
             when (item.itemId) {
-                R.id.nav_charge, R.id.nav_discharge, R.id.nav_chart, R.id.nav_history, R.id.nav_settings -> {
+                R.id.nav_charge, R.id.nav_discharge, R.id.nav_chart, R.id.nav_history, R.id.nav_health -> {
                     showTab(item.itemId)
+                    true
+                }
+                else -> false
+            }
+        }
+
+        // 顶部固定标题栏右侧三点菜单 → 设置界面
+        binding.topBar.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.action_settings -> {
+                    openSettings()
                     true
                 }
                 else -> false
@@ -51,12 +63,28 @@ class MainActivity : AppCompatActivity() {
         R.id.nav_discharge -> LiveFragment.newInstance(false)
         R.id.nav_chart -> ChartFragment()
         R.id.nav_history -> HistoryFragment()
-        R.id.nav_settings -> SettingsFragment()
+        R.id.nav_health -> HealthFragment()
         else -> throw IllegalArgumentException("未知标签: $itemId")
+    }
+
+    /** 打开设置界面（作为二级页面叠加在当前标签页上，返回键或切换底部标签时退出） */
+    private fun openSettings() {
+        if (supportFragmentManager.findFragmentByTag("settings") != null) return
+        val current = supportFragmentManager.fragments.firstOrNull { !it.isHidden } ?: return
+        // 带 addToBackStack 的事务只能用 commit()（commitNow 与 back stack 互斥）
+        supportFragmentManager.beginTransaction()
+            .hide(current)
+            .add(R.id.fragmentContainer, SettingsFragment(), "settings")
+            .addToBackStack("settings")
+            .commit()
     }
 
     /** 用 tag 管理标签页，show 目标、hide 其余（含重启恢复的旧 Fragment），保留状态且不叠加 */
     private fun showTab(itemId: Int) {
+        // 切换标签时退出设置页/详情页等二级页面
+        if (supportFragmentManager.backStackEntryCount > 0) {
+            supportFragmentManager.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+        }
         val tag = "tab_$itemId"
         val fragment = supportFragmentManager.findFragmentByTag(tag) ?: createTabFragment(itemId)
         val transaction = supportFragmentManager.beginTransaction()
@@ -86,7 +114,7 @@ class MainActivity : AppCompatActivity() {
             val hasRoot = BatteryReader.hasRoot()
             withContext(Dispatchers.Main) {
                 if (!hasRoot) {
-                    Toast.makeText(this@MainActivity, "未检测到 root 权限，无法读取电池数据", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "未检测到 root 权限，将使用系统 BatteryManager 读取电池数据", Toast.LENGTH_LONG).show()
                 }
             }
         }

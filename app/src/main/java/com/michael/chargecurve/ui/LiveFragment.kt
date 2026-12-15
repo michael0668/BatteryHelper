@@ -41,6 +41,15 @@ class LiveFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        // 电池循环次数（root 读 sysfs cycle_count；无 root 用 BatteryManager）
+        viewLifecycleOwner.lifecycleScope.launch {
+            combine(ChargeMonitorService.chargeReading, ChargeMonitorService.dischargeReading) { c, d ->
+                c?.cycleCount ?: d?.cycleCount
+            }.collect { cycles ->
+                binding.cycleCountText.text = if (cycles != null) "循环次数 $cycles 次" else "循环次数 --"
+            }
+        }
+
         if (isCharge) {
             // 充电页：仅充电中显示实时读数，未充电时显示空状态（--）
             viewLifecycleOwner.lifecycleScope.launch {

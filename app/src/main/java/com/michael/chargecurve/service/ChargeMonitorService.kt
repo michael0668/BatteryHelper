@@ -119,6 +119,7 @@ class ChargeMonitorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        BatteryReader.init(this)
         startForegroundCompat()
         _isRunning.value = true
         scope.launch {
