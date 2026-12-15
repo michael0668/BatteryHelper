@@ -38,6 +38,7 @@ class ChartFragment : Fragment() {
     private val chips = mutableListOf<Chip>()
     private var updatingChips = false
     private var lastRenderTime = 0L
+    private var gestureActive = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -61,7 +62,9 @@ class ChartFragment : Fragment() {
         Metric.values().forEach { metric ->
             val s = sections.getValue(metric)
             s.title.text = "${getString(metric.labelRes)} (${metric.unit})"
-            ChartHelper.setup(s.chart, metric.unit)
+            ChartHelper.setup(s.chart, metric.unit) { active ->
+                gestureActive = active
+            }
         }
 
         // 指标多选 chips（从统一配置恢复）
@@ -140,6 +143,8 @@ class ChartFragment : Fragment() {
         bufferJob = viewLifecycleOwner.lifecycleScope.launch {
             flow.collect {
                 samples = it
+                // 拖动/缩放交互中暂停定时重绘，保证滑动顺畅；松手后下一轮立即补上
+                if (gestureActive) return@collect
                 // 数据点较多时控制刷新频率，避免频繁重建图表卡顿
                 val now = System.currentTimeMillis()
                 if (now - lastRenderTime >= 2000) {

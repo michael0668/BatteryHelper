@@ -16,8 +16,11 @@ import com.michael.chargecurve.data.Sample
 /** 单个指标折线图的配置与数据装配辅助类 */
 object ChartHelper {
 
+    /** 单张图最多绘制的点数，超出时等间隔抽样以降低绘制开销 */
+    private const val MAX_RENDER_POINTS = 600
+
     /** 初始化折线图基础样式，Y 轴按实际数值自动缩放 */
-    fun setup(chart: LineChart, unit: String) {
+    fun setup(chart: LineChart, unit: String, onGestureChange: ((Boolean) -> Unit)? = null) {
         chart.description.isEnabled = false
         chart.setTouchEnabled(true)
         chart.setDrawGridBackground(false)
@@ -47,8 +50,14 @@ object ChartHelper {
         chart.setHighlightPerDragEnabled(true)
         chart.setDoubleTapToZoomEnabled(false)
         chart.onChartGestureListener = object : OnChartGestureListener {
-            override fun onChartGestureStart(me: MotionEvent?, lastPerformedGesture: ChartTouchListener.ChartGesture?) = Unit
-            override fun onChartGestureEnd(me: MotionEvent?, lastPerformedGesture: ChartTouchListener.ChartGesture?) = Unit
+            override fun onChartGestureStart(me: MotionEvent?, lastPerformedGesture: ChartTouchListener.ChartGesture?) {
+                onGestureChange?.invoke(true)
+            }
+
+            override fun onChartGestureEnd(me: MotionEvent?, lastPerformedGesture: ChartTouchListener.ChartGesture?) {
+                onGestureChange?.invoke(false)
+            }
+
             override fun onChartLongPressed(me: MotionEvent?) = Unit
             override fun onChartSingleTapped(me: MotionEvent?) = Unit
             override fun onChartFling(me1: MotionEvent?, me2: MotionEvent?, velocityX: Float, velocityY: Float) = Unit
@@ -69,9 +78,26 @@ object ChartHelper {
             chart.clear()
             return
         }
-        val entries = samples.map { s ->
-            Entry(((s.timestamp - start) / 1000f), metric.extract(s))
+        // 数据点多时按步长抽样，降低绘制开销（拖动/缩放更流畅）
+        val stride = if (samples.size > MAX_RENDER_POINTS) {
+            (samples.size + MAX_RENDER_POINTS - 1) / MAX_RENDER_POINTS
+        } else {
+            1
         }
+        val entries = ArrayList<Entry>(samples.size / stride + 2)
+        var i = 0
+        while (i < samples.size) {
+            val s = samples[i]
+            entries.add(Entry((s.timestamp - start) / 1000f, metric.extract(s)))
+            i += stride
+        }
+        // 补上最后一个点，避免曲线末端缺失
+        val last = samples.last()
+        val lastX = (last.timestamp - start) / 1000f
+        if (entries.isEmpty() || entries.last().x != lastX) {
+            entries.add(Entry(lastX, metric.extract(last)))
+        }
+
         val dataSet = LineDataSet(entries, "").apply {
             this.color = color
             setDrawCircles(false)

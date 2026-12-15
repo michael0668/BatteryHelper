@@ -25,11 +25,15 @@ class ValueMarkerView(context: Context, private val unit: String) :
 
     override fun refreshContent(e: Entry, highlight: Highlight) {
         val value = String.format(Locale.US, "%.1f %s", e.y, unit)
-        tvValue.text = if (startTime > 0) {
+        val text = if (startTime > 0) {
             val time = timeFormat.format(Date(startTime + (e.x * 1000).toLong()))
             "$time · $value"
         } else {
             value
+        }
+        // 文本未变化时不重复更新，减少拖动时的布局开销
+        if (tvValue.text.toString() != text) {
+            tvValue.text = text
         }
         super.refreshContent(e, highlight)
     }
