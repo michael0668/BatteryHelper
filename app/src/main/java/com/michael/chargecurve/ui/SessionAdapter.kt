@@ -2,6 +2,7 @@ package com.michael.chargecurve.ui
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -46,6 +47,13 @@ class SessionAdapter(
                     "放电 · ${s.dischargeMah.toInt()} mAh"
                 }
             } ?: run { binding.tvMah.text = if (session.charging) "充电" else "放电" }
+            // 充电（绿色）/ 放电（橙色）按颜色区分
+            val color = ContextCompat.getColor(
+                binding.root.context,
+                if (session.charging) R.color.current else R.color.temp
+            )
+            binding.tvTime.setTextColor(color)
+            binding.tvMah.setTextColor(color)
             binding.root.setOnClickListener { onClick(session) }
         }
     }
