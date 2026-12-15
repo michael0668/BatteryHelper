@@ -8,14 +8,10 @@ import com.github.mikephil.charting.components.XAxis
 import com.github.mikephil.charting.data.Entry
 import com.github.mikephil.charting.data.LineData
 import com.github.mikephil.charting.data.LineDataSet
-import com.github.mikephil.charting.formatter.ValueFormatter
 import com.github.mikephil.charting.listener.ChartTouchListener
 import com.github.mikephil.charting.listener.OnChartGestureListener
 import com.michael.chargecurve.R
 import com.michael.chargecurve.data.Sample
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** 单个指标折线图的配置与数据装配辅助类 */
 object ChartHelper {
@@ -28,9 +24,8 @@ object ChartHelper {
         chart.axisRight.isEnabled = false
         chart.xAxis.position = XAxis.XAxisPosition.BOTTOM
         chart.xAxis.setDrawGridLines(false)
-        // 减少坐标轴标签数量，避免文字挤在一起
-        chart.xAxis.labelCount = 4
-        chart.xAxis.setAvoidFirstLastClipping(true)
+        // 不显示时间轴刻度文字（避免拥挤），时间在点击/滑动节点时由 marker 显示
+        chart.xAxis.setDrawLabels(false)
         chart.axisLeft.setLabelCount(4, false)
         chart.legend.isEnabled = false
         chart.setNoDataText("")
@@ -67,7 +62,7 @@ object ChartHelper {
         }
     }
 
-    /** 渲染单条曲线，X 轴为真实时间（HH:mm:ss） */
+    /** 渲染单条曲线，X 轴为相对起点的秒数，节点时间由 marker 换算显示 */
     fun render(chart: LineChart, samples: List<Sample>, metric: Metric, color: Int) {
         val start = samples.firstOrNull()?.timestamp
         if (start == null || samples.isEmpty()) {
@@ -87,21 +82,12 @@ object ChartHelper {
             fillAlpha = 30
             fillColor = color
         }
-        chart.xAxis.valueFormatter = TimeAxisFormatter(start)
+        // 更新 marker 的起点时间，点击/滑动节点时显示对应时刻
+        (chart.marker as? ValueMarkerView)?.startTime = start
         chart.data = LineData(dataSet)
         chart.invalidate()
     }
 
     fun color(context: Context, metric: Metric): Int =
         ContextCompat.getColor(context, metric.colorRes)
-}
-
-/** 把相对起点的秒数格式化回真实时刻 */
-class TimeAxisFormatter(private val startTime: Long) : ValueFormatter() {
-
-    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-
-    override fun getFormattedValue(value: Float): String {
-        return fmt.format(Date(startTime + (value * 1000).toLong()))
-    }
 }
