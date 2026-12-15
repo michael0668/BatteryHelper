@@ -21,6 +21,7 @@ import com.michael.chargecurve.data.AppUsage
 import com.michael.chargecurve.data.ChargeDatabase
 import com.michael.chargecurve.data.Sample
 import com.michael.chargecurve.data.Session
+import com.michael.chargecurve.data.SettingsPrefs
 import com.michael.chargecurve.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -146,8 +147,12 @@ class ChargeMonitorService : Service() {
                 if (reading != null) {
                     handleReading(reading)
                 }
-                // 息屏时降低采样频率省电（1s → 5s）
-                val interval = if (powerManager.isInteractive) SAMPLE_INTERVAL_MS else SCREEN_OFF_INTERVAL_MS
+                // 采样频率从设置读取（亮屏/息屏可分别配置）
+                val interval = if (powerManager.isInteractive) {
+                    SettingsPrefs.getScreenOnInterval(this@ChargeMonitorService)
+                } else {
+                    SettingsPrefs.getScreenOffInterval(this@ChargeMonitorService)
+                }
                 delay(interval)
             }
         }

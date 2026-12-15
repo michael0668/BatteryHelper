@@ -4,6 +4,7 @@
     <string name="tab_discharge">放电</string>
     <string name="tab_chart">曲线图</string>
     <string name="tab_history">历史</string>
+    <string name="tab_settings">设置</string>
     <string name="notification_title">正在记录充电数据</string>
     <string name="notification_text">实时采样电池电压、电流、温度与电量</string>
     <string name="no_history">暂无历史充电记录</string>

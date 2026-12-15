@@ -28,7 +28,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.bottomNav.setOnItemSelectedListener { item ->
             when (item.itemId) {
-                R.id.nav_charge, R.id.nav_discharge, R.id.nav_chart, R.id.nav_history -> {
+                R.id.nav_charge, R.id.nav_discharge, R.id.nav_chart, R.id.nav_history, R.id.nav_settings -> {
                     showTab(item.itemId)
                     true
                 }
@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
         R.id.nav_discharge -> LiveFragment.newInstance(false)
         R.id.nav_chart -> ChartFragment()
         R.id.nav_history -> HistoryFragment()
+        R.id.nav_settings -> SettingsFragment()
         else -> throw IllegalArgumentException("未知标签: $itemId")
     }
 
