@@ -4,11 +4,13 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.github.mikephil.charting.charts.LineChart
 import com.google.android.material.chip.Chip
+import com.michael.chargecurve.data.AppUsage
 import com.michael.chargecurve.data.ChargeDatabase
 import com.michael.chargecurve.data.Sample
 import com.michael.chargecurve.data.SessionStats
@@ -74,14 +76,18 @@ class HistoryDetailFragment : Fragment() {
         val sessionId = requireArguments().getLong(ARG_SESSION_ID)
         viewLifecycleOwner.lifecycleScope.launch {
             val db = ChargeDatabase.get(requireContext())
-            val (list, stats) = withContext(Dispatchers.IO) {
+            val (list, stats, appUsage) = withContext(Dispatchers.IO) {
                 val samples = db.sampleDao().getBySession(sessionId)
                 val s = db.sampleDao().getStats(sessionId)
-                samples to s
+                val au = db.appUsageDao().getBySession(sessionId)
+                Triple(samples, s, au)
             }
             allSamples = downsample(list)
             render()
-            stats?.let { showStats(it) }
+            stats?.let {
+                showStats(it)
+                showAppUsage(appUsage, it)
+            }
         }
     }
 
@@ -108,6 +114,44 @@ class HistoryDetailFragment : Fragment() {
             i += step
         }
         return result
+    }
+
+    /** 显示该会话的应用耗电估算（按前台时长占比分摊会话耗电量） */
+    private fun showAppUsage(usage: List<AppUsage>, stats: SessionStats) {
+        val totalSec = usage.sumOf { it.seconds }
+        if (totalSec <= 0 || usage.isEmpty()) {
+            binding.detailAppUsageTitle.visibility = View.GONE
+            binding.detailAppUsageContainer.visibility = View.GONE
+            return
+        }
+        binding.detailAppUsageTitle.visibility = View.VISIBLE
+        binding.detailAppUsageContainer.visibility = View.VISIBLE
+        binding.detailAppUsageContainer.removeAllViews()
+
+        val totalMah = maxOf(stats.dischargeMah, stats.chargeMah)
+        val pm = requireContext().packageManager
+        for (u in usage.take(10)) {
+            val label = try {
+                pm.getApplicationLabel(pm.getApplicationInfo(u.packageName, 0)).toString()
+            } catch (e: Exception) {
+                u.packageName
+            }
+            val percent = u.seconds.toFloat() / totalSec * 100
+            val mah = u.seconds.toFloat() / totalSec * totalMah
+            val row = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            row.addView(TextView(requireContext()).apply {
+                text = label
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(TextView(requireContext()).apply {
+                text = String.format(Locale.US, "%.1f mAh (%.0f%%)", mah, percent)
+                textSize = 13f
+            })
+            binding.detailAppUsageContainer.addView(row)
+        }
     }
 
     private fun showStats(stats: SessionStats) {

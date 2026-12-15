@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.michael.chargecurve.R
 import com.michael.chargecurve.battery.BatteryReader
 import com.michael.chargecurve.battery.BatteryReading
+import com.michael.chargecurve.data.AppUsage
 import com.michael.chargecurve.data.ChargeDatabase
 import com.michael.chargecurve.data.Sample
 import com.michael.chargecurve.data.Session
@@ -255,31 +256,44 @@ class ChargeMonitorService : Service() {
         nm.notify(NOTIFICATION_ID, notification)
     }
 
-    /** 累计前台应用的运行时长（每 [seconds] 秒记一次） */
-    private fun trackForegroundApp(seconds: Long) {
+    /** 累计前台应用的运行时长（每 [seconds] 秒记一次），并持久化到当前会话 */
+    private suspend fun trackForegroundApp(seconds: Long) {
         val pkg = getForegroundPackage() ?: return
         appUsageSec[pkg] = (appUsageSec[pkg] ?: 0) + seconds
         _appUsage.value = appUsageSec.toMap()
+        val sid = activeSessionId ?: return
+        val updated = db.appUsageDao().addSeconds(sid, pkg, seconds)
+        if (updated == 0) {
+            db.appUsageDao().insert(AppUsage(sessionId = sid, packageName = pkg, seconds = seconds))
+        }
     }
 
     /** 通过 UsageStatsManager 查询当前前台应用包名 */
     private fun getForegroundPackage(): String? {
         return try {
             val endTime = System.currentTimeMillis()
-            val beginTime = endTime - 10_000
-            val events = usageStatsManager.queryEvents(beginTime, endTime)
             val event = UsageEvents.Event()
-            var foreground: String? = null
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                    foreground = event.packageName
-                }
+            // 先查最近 10 秒，无前台切换事件时扩大到最近 5 分钟
+            var foreground = findForeground(event, endTime - 10_000, endTime)
+            if (foreground == null) {
+                foreground = findForeground(event, endTime - 5 * 60_000, endTime)
             }
             foreground
         } catch (e: Exception) {
             null
         }
+    }
+
+    private fun findForeground(event: UsageEvents.Event, beginTime: Long, endTime: Long): String? {
+        val events = usageStatsManager.queryEvents(beginTime, endTime)
+        var foreground: String? = null
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                foreground = event.packageName
+            }
+        }
+        return foreground
     }
 
     /** 累计充电期间屏幕开/关的充入与时长 */

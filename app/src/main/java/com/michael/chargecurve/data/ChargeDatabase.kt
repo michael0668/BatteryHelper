@@ -8,14 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Session::class, Sample::class],
-    version = 3,
+    entities = [Session::class, Sample::class, AppUsage::class],
+    version = 4,
     exportSchema = false
 )
 abstract class ChargeDatabase : RoomDatabase() {
 
     abstract fun sessionDao(): SessionDao
     abstract fun sampleDao(): SampleDao
+    abstract fun appUsageDao(): AppUsageDao
 
     companion object {
         @Volatile
@@ -34,6 +35,24 @@ abstract class ChargeDatabase : RoomDatabase() {
             }
         }
 
+        /** 3→4：新增应用使用记录表 */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `app_usage` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`sessionId` INTEGER NOT NULL, " +
+                        "`packageName` TEXT NOT NULL, " +
+                        "`seconds` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`sessionId`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_app_usage_sessionId_packageName` " +
+                        "ON `app_usage` (`sessionId`, `packageName`)"
+                )
+            }
+        }
+
         fun get(context: Context): ChargeDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -41,7 +60,7 @@ abstract class ChargeDatabase : RoomDatabase() {
                     ChargeDatabase::class.java,
                     "charge.db"
                 )
-                    .addMigrations(MIGRATION_2_3)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build().also { INSTANCE = it }
             }
