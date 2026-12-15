@@ -37,4 +37,34 @@ class ValueMarkerView(context: Context, private val unit: String) :
     override fun getOffset(): MPPointF {
         return MPPointF(-(width / 2f), -height.toFloat())
     }
+
+    /**
+     * 计算气泡绘制偏移：默认显示在节点上方居中，
+     * 靠近图表边缘时自动贴合边界，避免被屏幕遮挡。
+     */
+    override fun getOffsetForDrawingAtPoint(posX: Float, posY: Float): MPPointF {
+        val chartView = chartView
+        val viewWidth = chartView?.width ?: width
+        val viewHeight = chartView?.height ?: height
+        val margin = 4f * resources.displayMetrics.density
+
+        var x = -(width / 2f)
+        var y = -height.toFloat() - margin
+
+        // 水平方向：限制在图表可视范围内
+        if (posX + x < 0f) {
+            x = -posX + margin
+        } else if (posX + x + width > viewWidth) {
+            x = viewWidth - posX - width - margin
+        }
+
+        // 垂直方向：上方空间不足时放到节点下方；下方也不够则限制在范围内
+        if (posY + y < 0f) {
+            y = margin
+        }
+        if (posY + y + height > viewHeight) {
+            y = viewHeight - posY - height - margin
+        }
+        return MPPointF(x, y)
+    }
 }
