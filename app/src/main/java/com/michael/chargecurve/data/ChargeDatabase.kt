@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Session::class, Sample::class, AppUsage::class],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class ChargeDatabase : RoomDatabase() {
@@ -119,6 +119,20 @@ abstract class ChargeDatabase : RoomDatabase() {
             }
         }
 
+        /** 8→9：修复旧版本把 0.1℃ 原始值（≤200）误存为 60~200℃ 的温度数据 */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE samples SET tempC = tempC / 10.0 " +
+                        "WHERE tempC > 60 AND tempC <= 200"
+                )
+                db.execSQL(
+                    "UPDATE sessions SET startTempC = startTempC / 10.0 " +
+                        "WHERE startTempC > 60 AND startTempC <= 200"
+                )
+            }
+        }
+
         fun get(context: Context): ChargeDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -126,7 +140,7 @@ abstract class ChargeDatabase : RoomDatabase() {
                     ChargeDatabase::class.java,
                     "charge.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigration()
                     .build().also { INSTANCE = it }
             }

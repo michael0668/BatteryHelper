@@ -107,12 +107,9 @@ object BatteryReader {
         val voltageMv = if (voltageRaw > 100_000) (voltageRaw / 1000).toInt() else voltageRaw.toInt()
         // 电流：>50000 视为 µA，换算为 mA；本 OPPO 平台直接是 mA
         val currentMa = if (abs(currentRaw) > 50_000) (abs(currentRaw) / 1000).toInt() else abs(currentRaw).toInt()
-        // 温度：>1000 为 0.001℃、>200 为 0.1℃、否则已是 ℃
-        val tempC = when {
-            abs(tempRaw) > 1000 -> tempRaw / 1000f
-            abs(tempRaw) > 200 -> tempRaw / 10f
-            else -> tempRaw.toFloat()
-        }
+        // 温度：Linux 电源节点通常为 0.1℃（OPPO 平台为 0.1℃），部分平台为 0.001℃
+        // 不能把 ≤200 的原始值当作摄氏度，否则 19.0℃（原始值 190）会被误读成 190℃
+        val tempC = if (abs(tempRaw) > 1000) tempRaw / 1000f else tempRaw / 10f
 
         val charging = status.equals("Charging", ignoreCase = true) ||
             status.equals("Full", ignoreCase = true)
