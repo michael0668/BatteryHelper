@@ -24,7 +24,11 @@ class ValueMarkerView(context: Context, private val unit: String) :
     var startTime: Long = 0
 
     override fun refreshContent(e: Entry, highlight: Highlight) {
-        val value = String.format(Locale.US, "%.1f %s", e.y, unit)
+        val value = if (unit == "mV") {
+            String.format(Locale.US, "%.0f %s", e.y, unit)
+        } else {
+            String.format(Locale.US, "%.1f %s", e.y, unit)
+        }
         val text = if (startTime > 0) {
             val time = timeFormat.format(Date(startTime + (e.x * 1000).toLong()))
             "$time · $value"

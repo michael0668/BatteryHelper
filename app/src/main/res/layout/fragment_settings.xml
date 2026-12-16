@@ -122,5 +122,148 @@
             android:text="双芯电池设备通常只报告一半电流，开启后电流、功率和充放电统计将按 2 倍换算（仅影响之后的新记录）。"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="锁屏显示"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="以纯黑全屏显示（OLED 黑色像素不发光），亮度跟随系统亮度并限制在 10%–50%，可定时进一步变暗；每 60 秒像素微移防烧屏，双击屏幕退出。普通应用仍会点亮屏幕，耗电会增加；需要授予“显示在其他应用上层”权限。"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <RadioGroup
+            android:id="@+id/lockDisplayTriggerGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp">
+
+            <RadioButton
+                android:id="@+id/lockDisplayOff"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="关闭" />
+
+            <RadioButton
+                android:id="@+id/lockDisplayScreenOff"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="息屏时自动显示" />
+
+            <RadioButton
+                android:id="@+id/lockDisplayCharging"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="仅充电时显示" />
+        </RadioGroup>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLockDisplayPermission"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="授予锁屏显示权限" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLockDisplayPreview"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="预览锁屏显示" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLockDisplayDim"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="定时变暗：永不" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="显示内容"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <CheckBox
+                android:id="@+id/lockItemTime"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="时间" />
+
+            <CheckBox
+                android:id="@+id/lockItemDate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="日期" />
+
+            <CheckBox
+                android:id="@+id/lockItemStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="充放电状态" />
+
+            <CheckBox
+                android:id="@+id/lockItemBattery"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="电量百分比" />
+
+            <CheckBox
+                android:id="@+id/lockItemPower"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="功率" />
+
+            <CheckBox
+                android:id="@+id/lockItemCurrent"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="电流" />
+
+            <CheckBox
+                android:id="@+id/lockItemVoltage"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="电压" />
+
+            <CheckBox
+                android:id="@+id/lockItemTemp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="温度" />
+
+            <CheckBox
+                android:id="@+id/lockItemHealth"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="电池健康度" />
+
+            <CheckBox
+                android:id="@+id/lockItemCapacity"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="估计容量" />
+
+            <CheckBox
+                android:id="@+id/lockItemSession"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="本次充放电量" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

@@ -124,17 +124,22 @@ class HistoryDetailFragment : Fragment() {
         return result
     }
 
-    /** 显示该会话的应用耗电估算（按前台时长占比分摊会话耗电量） */
+    /**
+     * 显示该会话的应用耗电估算：亮屏耗电按前台时长占亮屏时长比例分摊，
+     * 息屏耗电单列为「息屏待机」。
+     */
     private fun showAppUsage(usage: List<AppUsage>, stats: SessionStats) {
-        val totalSec = usage.sumOf { it.seconds }
-        if (totalSec <= 0 || usage.isEmpty()) {
+        val onSec = stats.dischargeOnSec
+        val onMah = stats.dischargeOnMah
+        val offMah = stats.dischargeOffMah
+        val totalMah = onMah + offMah
+        if (totalMah <= 0f && usage.isEmpty()) {
             binding.detailAppUsageCard.visibility = View.GONE
             return
         }
         binding.detailAppUsageCard.visibility = View.VISIBLE
         binding.detailAppUsageContainer.removeAllViews()
 
-        val totalMah = maxOf(stats.dischargeMah, stats.chargeMah)
         val pm = requireContext().packageManager
         for (u in usage.take(10)) {
             val label = try {
@@ -142,22 +147,28 @@ class HistoryDetailFragment : Fragment() {
             } catch (e: Exception) {
                 u.packageName
             }
-            val percent = u.seconds.toFloat() / totalSec * 100
-            val mah = u.seconds.toFloat() / totalSec * totalMah
-            val row = LinearLayout(requireContext()).apply {
-                orientation = LinearLayout.HORIZONTAL
-            }
-            row.addView(TextView(requireContext()).apply {
-                text = label
-                textSize = 13f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(TextView(requireContext()).apply {
-                text = String.format(Locale.US, "%.1f mAh (%.0f%%)", mah, percent)
-                textSize = 13f
-            })
-            binding.detailAppUsageContainer.addView(row)
+            val mah = if (onSec > 0) u.seconds.toFloat() / onSec * onMah else 0f
+            addAppUsageRow(label, mah, if (totalMah > 0f) mah / totalMah * 100 else 0f)
         }
+        if (offMah > 0f) {
+            addAppUsageRow("息屏待机", offMah, offMah / totalMah * 100)
+        }
+    }
+
+    private fun addAppUsageRow(label: String, mah: Float, percent: Float) {
+        val row = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        row.addView(TextView(requireContext()).apply {
+            text = label
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        row.addView(TextView(requireContext()).apply {
+            text = String.format(Locale.US, "%.1f mAh (%.0f%%)", mah, percent)
+            textSize = 13f
+        })
+        binding.detailAppUsageContainer.addView(row)
     }
 
     private fun showStats(stats: SessionStats, session: Session?) {

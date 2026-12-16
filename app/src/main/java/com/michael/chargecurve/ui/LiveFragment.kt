@@ -105,12 +105,7 @@ class LiveFragment : Fragment() {
                 }
                 launch {
                     ChargeMonitorService.appUsage.collect { usage ->
-                        val stats = ChargeMonitorService.dischargeStats.value
-                        updateAppUsage(
-                            usage,
-                            (stats.screenOnMs + stats.screenOffMs) / 1000,
-                            stats.screenOnMah + stats.screenOffMah
-                        )
+                        updateAppUsage(usage, ChargeMonitorService.dischargeStats.value)
                     }
                 }
             }
@@ -224,10 +219,17 @@ class LiveFragment : Fragment() {
         }
     }
 
-    /** 按前台时长占比估算各应用耗电并展示前 10 名 */
-    private fun updateAppUsage(usage: Map<String, Long>, totalSec: Long, totalMah: Float) {
+    /**
+     * 应用耗电估算：亮屏耗电按各应用前台时长占亮屏时长的比例分摊，
+     * 息屏耗电不计入应用，单列为「息屏待机」。
+     */
+    private fun updateAppUsage(usage: Map<String, Long>, stats: DischargeStats) {
         binding.appUsageContainer.removeAllViews()
-        if (totalSec <= 0 || usage.isEmpty()) return
+        val onSec = stats.screenOnMs / 1000
+        val onMah = stats.screenOnMah
+        val offMah = stats.screenOffMah
+        val totalMah = onMah + offMah
+        if (totalMah <= 0f) return
 
         val pm = requireContext().packageManager
         val sorted = usage.entries.sortedByDescending { it.value }.take(10)
@@ -237,34 +239,40 @@ class LiveFragment : Fragment() {
             } catch (e: Exception) {
                 pkg
             }
-            val mah = sec.toFloat() / totalSec * totalMah
-            val percent = sec.toFloat() / totalSec * 100
-
-            val row = LinearLayout(requireContext()).apply {
-                orientation = LinearLayout.HORIZONTAL
-            }
-            row.addView(TextView(requireContext()).apply {
-                text = label
-                textSize = 13f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(TextView(requireContext()).apply {
-                text = String.format(Locale.US, "%.1f mAh (%.0f%%)", mah, percent)
-                textSize = 13f
-            })
-            binding.appUsageContainer.addView(row)
+            val mah = if (onSec > 0) sec.toFloat() / onSec * onMah else 0f
+            addAppUsageRow(label, mah, mah / totalMah * 100)
         }
+        // 息屏待机（不计入前台应用）
+        if (offMah > 0f) {
+            addAppUsageRow("息屏待机", offMah, offMah / totalMah * 100)
+        }
+    }
+
+    private fun addAppUsageRow(label: String, mah: Float, percent: Float) {
+        val row = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        row.addView(TextView(requireContext()).apply {
+            text = label
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        row.addView(TextView(requireContext()).apply {
+            text = String.format(Locale.US, "%.1f mAh (%.0f%%)", mah, percent)
+            textSize = 13f
+        })
+        binding.appUsageContainer.addView(row)
     }
 
     private fun updateReading(r: BatteryReading?) {
         binding.valuePower.text = r?.let { String.format(Locale.US, "%.1fW", it.powerMw / 1000f) } ?: "--"
-        binding.valueVoltage.text = r?.let { String.format(Locale.US, "%.2fV", it.voltageMv / 1000f) } ?: "--"
+        binding.valueVoltage.text = r?.let { String.format(Locale.US, "%dmV", it.voltageMv) } ?: "--"
         binding.valueCurrent.text = r?.let { String.format(Locale.US, "%.0fmA", it.currentMa.toFloat()) } ?: "--"
         binding.valueTemp.text = r?.let { String.format(Locale.US, "%.1f℃", it.tempC) } ?: "--"
         binding.valueCapacity.text = r?.let { "${it.capacity}%" } ?: "--"
 
         binding.progressPower.progress = r?.let { Metric.POWER.progress(it.powerMw / 1000f) } ?: 0
-        binding.progressVoltage.progress = r?.let { Metric.VOLTAGE.progress(it.voltageMv / 1000f) } ?: 0
+        binding.progressVoltage.progress = r?.let { Metric.VOLTAGE.progress(it.voltageMv.toFloat()) } ?: 0
         binding.progressCurrent.progress = r?.let { Metric.CURRENT.progress(it.currentMa.toFloat()) } ?: 0
         binding.progressTemp.progress = r?.let { Metric.TEMP.progress(it.tempC) } ?: 0
         binding.progressCapacity.progress = r?.let { Metric.CAPACITY.progress(it.capacity.toFloat()) } ?: 0

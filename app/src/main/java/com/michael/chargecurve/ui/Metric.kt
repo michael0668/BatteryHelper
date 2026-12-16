@@ -18,7 +18,7 @@ enum class Metric(
     val extract: (Sample) -> Float
 ) {
     POWER(R.string.metric_power, R.color.power, "W", -20f, 20f, { s -> s.powerMw / 1000f }),
-    VOLTAGE(R.string.metric_voltage, R.color.voltage, "V", 3.0f, 4.5f, { s -> s.voltageMv / 1000f }),
+    VOLTAGE(R.string.metric_voltage, R.color.voltage, "mV", 3000f, 4500f, { s -> s.voltageMv.toFloat() }),
     CURRENT(R.string.metric_current, R.color.current, "mA", 0f, 6000f, { s -> s.currentMa.toFloat() }),
     TEMP(R.string.metric_temp, R.color.temp, "℃", 20f, 50f, { s -> s.tempC }),
     CAPACITY(R.string.metric_capacity, R.color.capacity, "%", 0f, 100f, { s -> s.capacity.toFloat() });

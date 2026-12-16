@@ -8,4 +8,13 @@
         <item name="colorSurface">@color/surface</item>
         <item name="android:windowBackground">@color/background</item>
     </style>
+
+    <!-- 锁屏显示：透明窗口覆盖在锁屏上，仅绘制小区域内容 -->
+    <style name="Theme.ChargeCurve.LockScreen" parent="Theme.ChargeCurve">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

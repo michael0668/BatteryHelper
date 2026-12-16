@@ -1,13 +1,16 @@
 package com.michael.chargecurve.service
 
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -22,6 +25,7 @@ import com.michael.chargecurve.data.ChargeDatabase
 import com.michael.chargecurve.data.Sample
 import com.michael.chargecurve.data.Session
 import com.michael.chargecurve.data.SettingsPrefs
+import com.michael.chargecurve.ui.LockScreenDisplayActivity
 import com.michael.chargecurve.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,11 +120,37 @@ class ChargeMonitorService : Service() {
     private var lastSampleTime = 0L
     private var lastThrottleTime = 0L
     private val appUsageSec = mutableMapOf<String, Long>()
+    // 前台应用事件追踪状态（UsageStats 事件精确计时）
+    private var fgPkg: String? = null
+    private var fgStartTime = 0L
+    private var fgLastQueryTime = 0L
+    private val pendingAppMs = mutableMapOf<String, Long>()
+    private var screenReceiverRegistered = false
+
+    /** 监听亮灭屏与解锁，按设置触发/收起锁屏显示 */
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> onScreenOff()
+                Intent.ACTION_SCREEN_ON -> onScreenOn()
+                Intent.ACTION_USER_PRESENT -> LockScreenDisplayActivity.suppressScreenOff = false
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         BatteryReader.init(this)
         startForegroundCompat()
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(
+            this, screenStateReceiver, screenFilter, ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        screenReceiverRegistered = true
         _isRunning.value = true
         scope.launch {
             // 清理上次异常退出遗留的进行中会话，并补全历史遗留的空结束电量
@@ -146,6 +176,13 @@ class ChargeMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenStateReceiver)
+            } catch (_: Exception) {
+            }
+            screenReceiverRegistered = false
+        }
         _isRunning.value = false
         scope.cancel()
         // 结束进行中的会话（同步落库，避免数据丢失）
@@ -209,10 +246,15 @@ class ChargeMonitorService : Service() {
                 }
                 PowerMode.PLUGGED_IDLE -> Unit
             }
+            // 模式切换：重置前台应用追踪（记录当前前台应用，从此刻开始计时）
+            resetForegroundTracking(now)
             // 新状态首条采样用采样间隔作为时长
             lastSampleTime = 0L
         }
         previousMode = mode
+
+        // 息屏期间电量/充电状态满足条件时触发锁屏显示（如息屏后插上充电器）
+        maybeShowLockScreenDisplay()
 
         // 已插电·未充电（如达到充电上限）：不计入放电记录，不写采样，仅刷新通知
         if (mode == PowerMode.PLUGGED_IDLE) {
@@ -293,13 +335,53 @@ class ChargeMonitorService : Service() {
     private suspend fun updateNotificationThrottled(reading: BatteryReading, now: Long) {
         if (lastThrottleTime == 0L) lastThrottleTime = now
         if (now - lastThrottleTime >= THROTTLE_INTERVAL_MS) {
-            val elapsedSec = ((now - lastThrottleTime) / 1000).coerceAtLeast(1)
             lastThrottleTime = now
             if (!reading.charging && !reading.plugged) {
-                trackForegroundApp(elapsedSec)
+                trackForegroundUsage(now)
             }
             updateNotification(reading)
         }
+    }
+
+    /** 当前配置与状态是否允许显示锁屏界面 */
+    private fun shouldShowLockScreenDisplay(): Boolean {
+        val trigger = SettingsPrefs.getLockDisplayTrigger(this)
+        if (trigger == SettingsPrefs.LOCK_DISPLAY_TRIGGER_OFF) return false
+        if (SettingsPrefs.getLockDisplayItems(this).isEmpty()) return false
+        return when (trigger) {
+            SettingsPrefs.LOCK_DISPLAY_TRIGGER_SCREEN_OFF -> true
+            SettingsPrefs.LOCK_DISPLAY_TRIGGER_CHARGING -> _isCharging.value || _isPlugged.value
+            else -> false
+        }
+    }
+
+    /** 正常灭屏：满足条件则点亮屏幕并显示锁屏数据区域 */
+    private fun onScreenOff() {
+        if (!shouldShowLockScreenDisplay()) return
+        // 锁屏显示界面正在显示时被电源键熄灭：记录抑制标记，不再立即唤醒
+        if (LockScreenDisplayActivity.isShowing || LockScreenDisplayActivity.suppressScreenOff) {
+            LockScreenDisplayActivity.suppressScreenOff = true
+            return
+        }
+        LockScreenDisplayActivity.start(this, wake = true)
+    }
+
+    /** 亮屏且仍在锁屏时显示数据区域（不额外唤醒、不保持常亮） */
+    private fun onScreenOn() {
+        LockScreenDisplayActivity.suppressScreenOff = false
+        if (!shouldShowLockScreenDisplay() || LockScreenDisplayActivity.isShowing) return
+        val km = getSystemService(KeyguardManager::class.java)
+        if (km != null && km.isKeyguardLocked) {
+            LockScreenDisplayActivity.start(this, wake = false)
+        }
+    }
+
+    /** 服务采样时补充触发（如息屏后插上充电器、启动服务时已息屏） */
+    private fun maybeShowLockScreenDisplay() {
+        if (powerManager.isInteractive) return
+        if (!shouldShowLockScreenDisplay()) return
+        if (LockScreenDisplayActivity.isShowing || LockScreenDisplayActivity.suppressScreenOff) return
+        LockScreenDisplayActivity.start(this, wake = true)
     }
 
     /** 点击通知跳转回主界面 */
@@ -336,9 +418,92 @@ class ChargeMonitorService : Service() {
         nm.notify(NOTIFICATION_ID, notification)
     }
 
-    /** 累计前台应用的运行时长（每 [seconds] 秒记一次），并持久化到当前会话 */
-    private suspend fun trackForegroundApp(seconds: Long) {
-        val pkg = getForegroundPackage() ?: return
+    /** 重置并初始化前台应用追踪：用最近 5 分钟事件确定当前前台应用，从 [now] 开始计时 */
+    private fun resetForegroundTracking(now: Long) {
+        pendingAppMs.clear()
+        fgPkg = null
+        fgStartTime = now
+        fgLastQueryTime = now
+        try {
+            val events = usageStatsManager.queryEvents(now - 5 * 60_000L, now)
+            val e = UsageEvents.Event()
+            var lastPkg: String? = null
+            var active = false
+            while (events.hasNextEvent()) {
+                events.getNextEvent(e)
+                when (e.eventType) {
+                    UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                        lastPkg = e.packageName
+                        active = true
+                    }
+                    UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                        if (e.packageName == lastPkg) active = false
+                    }
+                }
+            }
+            if (active) fgPkg = lastPkg
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * 用 UsageStatsManager 的 MOVE_TO_FOREGROUND / MOVE_TO_BACKGROUND 事件精确累计
+     * [fgLastQueryTime, now] 区间内每个应用的前台时长，并持久化到当前会话。
+     */
+    private suspend fun trackForegroundUsage(now: Long) {
+        if (fgLastQueryTime == 0L) {
+            resetForegroundTracking(now)
+            return
+        }
+        val deltas = mutableMapOf<String, Long>()
+        try {
+            val events = usageStatsManager.queryEvents(fgLastQueryTime, now)
+            val e = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(e)
+                val ts = e.timeStamp.coerceIn(fgLastQueryTime, now)
+                when (e.eventType) {
+                    UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                        val cur = fgPkg
+                        if (cur != null && ts > fgStartTime) {
+                            deltas[cur] = (deltas[cur] ?: 0L) + (ts - fgStartTime)
+                        }
+                        fgPkg = e.packageName
+                        fgStartTime = ts
+                    }
+                    UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                        val cur = fgPkg
+                        if (cur != null && cur == e.packageName) {
+                            if (ts > fgStartTime) {
+                                deltas[cur] = (deltas[cur] ?: 0L) + (ts - fgStartTime)
+                            }
+                            fgPkg = null
+                            fgStartTime = ts
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        // 区间末尾仍在当前前台应用
+        val cur = fgPkg
+        if (cur != null && now > fgStartTime) {
+            deltas[cur] = (deltas[cur] ?: 0L) + (now - fgStartTime)
+            fgStartTime = now
+        }
+        fgLastQueryTime = now
+
+        // 毫秒累计取整到秒，余数保留到下次，避免每次取整丢秒
+        for ((pkg, ms) in deltas) {
+            val total = (pendingAppMs[pkg] ?: 0L) + ms
+            val sec = total / 1000
+            pendingAppMs[pkg] = total % 1000
+            if (sec > 0) addAppUsage(pkg, sec)
+        }
+    }
+
+    /** 累加某应用的前台时长（内存 + 当前会话数据库） */
+    private suspend fun addAppUsage(pkg: String, seconds: Long) {
         appUsageSec[pkg] = (appUsageSec[pkg] ?: 0) + seconds
         _appUsage.value = appUsageSec.toMap()
         val sid = activeSessionId ?: return
@@ -346,34 +511,6 @@ class ChargeMonitorService : Service() {
         if (updated == 0) {
             db.appUsageDao().insert(AppUsage(sessionId = sid, packageName = pkg, seconds = seconds))
         }
-    }
-
-    /** 通过 UsageStatsManager 查询当前前台应用包名 */
-    private fun getForegroundPackage(): String? {
-        return try {
-            val endTime = System.currentTimeMillis()
-            val event = UsageEvents.Event()
-            // 先查最近 10 秒，无前台切换事件时扩大到最近 5 分钟
-            var foreground = findForeground(event, endTime - 10_000, endTime)
-            if (foreground == null) {
-                foreground = findForeground(event, endTime - 5 * 60_000, endTime)
-            }
-            foreground
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun findForeground(event: UsageEvents.Event, beginTime: Long, endTime: Long): String? {
-        val events = usageStatsManager.queryEvents(beginTime, endTime)
-        var foreground: String? = null
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                foreground = event.packageName
-            }
-        }
-        return foreground
     }
 
     /** 累计充电期间屏幕开/关的充入与时长（按采样实际时长 dtMs 加权） */
