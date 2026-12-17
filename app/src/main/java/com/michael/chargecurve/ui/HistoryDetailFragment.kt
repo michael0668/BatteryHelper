@@ -16,6 +16,7 @@ import com.michael.chargecurve.data.Sample
 import com.michael.chargecurve.data.Session
 import com.michael.chargecurve.data.SessionStats
 import com.michael.chargecurve.databinding.FragmentHistoryDetailBinding
+import com.michael.chargecurve.service.ChargeMonitorService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,15 +87,15 @@ class HistoryDetailFragment : Fragment() {
             }
             val (list, stats, appUsage) = result.first
             val session = result.second
-            // 按会话类型只显示对应的统计卡片（充电记录只显示充电，放电记录只显示放电）
+            // 按会话类型只显示对应的统计卡片：充电记录显示充电，放电记录复用放电页电池使用情况
             val isCharge = session?.charging == true
             binding.detailChargeCard.visibility = if (isCharge) View.VISIBLE else View.GONE
-            binding.detailDischargeCard.visibility = if (isCharge) View.GONE else View.VISIBLE
+            binding.detailBatteryUsage.root.visibility = if (isCharge) View.GONE else View.VISIBLE
             allSamples = downsample(list)
             render()
             stats?.let {
-                showStats(it, session)
-                showAppUsage(appUsage, it)
+                if (isCharge) showChargeStats(it, session)
+                else showBatteryUsage(it, appUsage, session)
             }
         }
     }
@@ -124,62 +125,13 @@ class HistoryDetailFragment : Fragment() {
         return result
     }
 
-    /**
-     * 显示该会话的应用耗电估算：亮屏耗电按前台时长占亮屏时长比例分摊，
-     * 息屏耗电单列为「息屏待机」。
-     */
-    private fun showAppUsage(usage: List<AppUsage>, stats: SessionStats) {
-        val onSec = stats.dischargeOnSec
-        val onMah = stats.dischargeOnMah
-        val offMah = stats.dischargeOffMah
-        val totalMah = onMah + offMah
-        if (totalMah <= 0f && usage.isEmpty()) {
-            binding.detailAppUsageCard.visibility = View.GONE
-            return
-        }
-        binding.detailAppUsageCard.visibility = View.VISIBLE
-        binding.detailAppUsageContainer.removeAllViews()
-
-        val pm = requireContext().packageManager
-        for (u in usage.take(10)) {
-            val label = try {
-                pm.getApplicationLabel(pm.getApplicationInfo(u.packageName, 0)).toString()
-            } catch (e: Exception) {
-                u.packageName
-            }
-            val mah = if (onSec > 0) u.seconds.toFloat() / onSec * onMah else 0f
-            addAppUsageRow(label, mah, if (totalMah > 0f) mah / totalMah * 100 else 0f)
-        }
-        if (offMah > 0f) {
-            addAppUsageRow("息屏待机", offMah, offMah / totalMah * 100)
-        }
-    }
-
-    private fun addAppUsageRow(label: String, mah: Float, percent: Float) {
-        val row = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        row.addView(TextView(requireContext()).apply {
-            text = label
-            textSize = 13f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        row.addView(TextView(requireContext()).apply {
-            text = String.format(Locale.US, "%.1f mAh (%.0f%%)", mah, percent)
-            textSize = 13f
-        })
-        binding.detailAppUsageContainer.addView(row)
-    }
-
-    private fun showStats(stats: SessionStats, session: Session?) {
-        // 充电统计
+    private fun showChargeStats(stats: SessionStats, session: Session?) {
         val chargeDur = stats.chargeOnSec + stats.chargeOffSec
         binding.detailChargeMah.text = String.format(Locale.US, "%.0f mAh", stats.chargeMah)
         binding.detailChargeDur.text = formatDuration(chargeDur)
         binding.detailChargeScreen.text = String.format(
             Locale.US, "亮屏 %.0f · 息屏 %.0f mAh", stats.chargeOnMah, stats.chargeOffMah
         )
-        // 充满耗时（首次充到 100% 或电流为 0）
         val fullMs = session?.fullChargeDurationMs
         if (fullMs != null) {
             binding.detailChargeFullTime.visibility = View.VISIBLE
@@ -187,13 +139,39 @@ class HistoryDetailFragment : Fragment() {
         } else {
             binding.detailChargeFullTime.visibility = View.GONE
         }
-        // 放电统计
-        val dischargeDur = stats.dischargeOnSec + stats.dischargeOffSec
-        binding.detailDischargeMah.text = String.format(Locale.US, "%.0f mAh", stats.dischargeMah)
-        binding.detailDischargeDur.text = formatDuration(dischargeDur)
-        binding.detailDischargeScreen.text = String.format(
-            Locale.US, "亮屏 %.0f · 息屏 %.0f mAh", stats.dischargeOnMah, stats.dischargeOffMah
+    }
+
+    /** 放电记录复用放电页的电池使用情况组件（含应用耗电/放电速度两个 tab） */
+    private fun showBatteryUsage(stats: SessionStats, usage: List<AppUsage>, session: Session?) {
+        val totalSec = stats.dischargeOnSec + stats.dischargeOffSec
+        val totalMah = stats.dischargeOnMah + stats.dischargeOffMah
+        BatteryUsageViewHelper.bind(
+            context = requireContext(),
+            view = binding.detailBatteryUsage,
+            totalMah = totalMah,
+            totalSec = totalSec,
+            onMah = stats.dischargeOnMah,
+            onSec = stats.dischargeOnSec,
+            offMah = stats.dischargeOffMah,
+            offSec = stats.dischargeOffSec,
+            fullMah = resolveFullMah(stats, session),
+            usage = usage.map {
+                BatteryUsageViewHelper.UsageItem(it.packageName, it.seconds, it.mah)
+            }
         )
+    }
+
+    private fun resolveFullMah(stats: SessionStats, session: Session?): Int {
+        val reading = ChargeMonitorService.dischargeReading.value ?: ChargeMonitorService.chargeReading.value
+        reading?.chargeFullMah?.takeIf { it > 0 }?.let { return it }
+        val end = session?.endCapacity
+        if (session != null && end != null) {
+            val delta = session.startCapacity - end
+            if (delta > 0 && stats.dischargeMah > 0f) {
+                return (stats.dischargeMah * 100f / delta).toInt()
+            }
+        }
+        return 0
     }
 
     private fun formatDuration(sec: Long): String {

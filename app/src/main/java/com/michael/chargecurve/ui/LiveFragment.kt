@@ -9,6 +9,7 @@ import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.michael.chargecurve.battery.BatteryReading
+import com.michael.chargecurve.data.AppUsageStat
 import com.michael.chargecurve.databinding.FragmentLiveBinding
 import com.michael.chargecurve.service.ChargeMonitorService
 import com.michael.chargecurve.service.ChargeStats
@@ -91,23 +92,16 @@ class LiveFragment : Fragment() {
             }
         }
 
-        // 放电页额外展示"电池使用情况"统计卡片（始终展开，不折叠）
+        // 放电页额外展示"电池使用情况"统计卡片（与历史详情复用同一组件）
         if (!isCharge) {
-            binding.usageCard.visibility = View.VISIBLE
-            binding.usageContent.visibility = View.VISIBLE
-            binding.usageArrow.visibility = View.GONE
+            binding.batteryUsage.root.visibility = View.VISIBLE
             viewLifecycleOwner.lifecycleScope.launch {
-                launch {
-                    ChargeMonitorService.dischargeStats.collect { stats ->
-                        val r = ChargeMonitorService.dischargeReading.value
-                        updateUsage(stats, r?.chargeFullMah ?: 0, r?.capacity ?: 0)
-                    }
-                }
-                launch {
-                    ChargeMonitorService.appUsage.collect { usage ->
-                        updateAppUsage(usage, ChargeMonitorService.dischargeStats.value)
-                    }
-                }
+                combine(
+                    ChargeMonitorService.dischargeStats,
+                    ChargeMonitorService.appUsage,
+                    ChargeMonitorService.dischargeReading
+                ) { stats, usage, r -> Triple(stats, usage, r) }
+                    .collect { (stats, usage, r) -> updateUsage(stats, usage, r) }
             }
             // 插电未充电（如达到充电上限）时提示，不计入放电统计
             viewLifecycleOwner.lifecycleScope.launch {
@@ -125,32 +119,33 @@ class LiveFragment : Fragment() {
         }
     }
 
-    private fun updateUsage(stats: DischargeStats, fullMah: Int, capacity: Int) {
+    private fun updateUsage(stats: DischargeStats, usage: Map<String, AppUsageStat>, r: BatteryReading?) {
         val totalMah = stats.screenOnMah + stats.screenOffMah
         val totalMs = stats.screenOnMs + stats.screenOffMs
         val totalSec = totalMs / 1000
         val onSec = stats.screenOnMs / 1000
         val offSec = stats.screenOffMs / 1000
+        val fullMah = r?.chargeFullMah ?: 0
+        val capacity = r?.capacity ?: 0
 
         val onRate = ratePercentPerHour(stats.screenOnMah, onSec, fullMah)
         val offRate = ratePercentPerHour(stats.screenOffMah, offSec, fullMah)
         val mixedRate = ratePercentPerHour(totalMah, totalSec, fullMah)
 
-        // 电池使用情况（网格卡片）
-        binding.usageTotalPercent.text = String.format(Locale.US, "%.1f%%", percentOf(totalMah, fullMah))
-        binding.usageTotalDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(totalSec), totalMah)
-        binding.usageOnPercent.text = String.format(Locale.US, "%.1f%%", percentOf(stats.screenOnMah, fullMah))
-        binding.usageOnDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(onSec), stats.screenOnMah)
-        binding.usageOffPercent.text = String.format(Locale.US, "%.1f%%", percentOf(stats.screenOffMah, fullMah))
-        binding.usageOffDetail.text = String.format(Locale.US, "%s · %.0f mAh", formatDuration(offSec), stats.screenOffMah)
-
-        // 放电速度（%/h + 平均电流）
-        binding.rateMixedPercent.text = String.format(Locale.US, "%.2f%%/h", mixedRate)
-        binding.rateMixedMa.text = String.format(Locale.US, "%.0f mA", avgMa(totalMah, totalSec))
-        binding.rateOnPercent.text = String.format(Locale.US, "%.2f%%/h", onRate)
-        binding.rateOnMa.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOnMah, onSec))
-        binding.rateOffPercent.text = String.format(Locale.US, "%.2f%%/h", offRate)
-        binding.rateOffMa.text = String.format(Locale.US, "%.0f mA", avgMa(stats.screenOffMah, offSec))
+        BatteryUsageViewHelper.bind(
+            context = requireContext(),
+            view = binding.batteryUsage,
+            totalMah = totalMah,
+            totalSec = totalSec,
+            onMah = stats.screenOnMah,
+            onSec = onSec,
+            offMah = stats.screenOffMah,
+            offSec = offSec,
+            fullMah = fullMah,
+            usage = usage.map { (pkg, stat) ->
+                BatteryUsageViewHelper.UsageItem(pkg, stat.seconds, stat.mah)
+            }
+        )
 
         // 顶部仪表盘预估时间
         val screenOnTime = if (onRate > 0) capacity / onRate else 0f
@@ -217,51 +212,6 @@ class LiveFragment : Fragment() {
             m > 0 -> "${m}分${s}秒"
             else -> "${s}秒"
         }
-    }
-
-    /**
-     * 应用耗电估算：亮屏耗电按各应用前台时长占亮屏时长的比例分摊，
-     * 息屏耗电不计入应用，单列为「息屏待机」。
-     */
-    private fun updateAppUsage(usage: Map<String, Long>, stats: DischargeStats) {
-        binding.appUsageContainer.removeAllViews()
-        val onSec = stats.screenOnMs / 1000
-        val onMah = stats.screenOnMah
-        val offMah = stats.screenOffMah
-        val totalMah = onMah + offMah
-        if (totalMah <= 0f) return
-
-        val pm = requireContext().packageManager
-        val sorted = usage.entries.sortedByDescending { it.value }.take(10)
-        for ((pkg, sec) in sorted) {
-            val label = try {
-                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-            } catch (e: Exception) {
-                pkg
-            }
-            val mah = if (onSec > 0) sec.toFloat() / onSec * onMah else 0f
-            addAppUsageRow(label, mah, mah / totalMah * 100)
-        }
-        // 息屏待机（不计入前台应用）
-        if (offMah > 0f) {
-            addAppUsageRow("息屏待机", offMah, offMah / totalMah * 100)
-        }
-    }
-
-    private fun addAppUsageRow(label: String, mah: Float, percent: Float) {
-        val row = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        row.addView(TextView(requireContext()).apply {
-            text = label
-            textSize = 13f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        row.addView(TextView(requireContext()).apply {
-            text = String.format(Locale.US, "%.1f mAh (%.0f%%)", mah, percent)
-            textSize = 13f
-        })
-        binding.appUsageContainer.addView(row)
     }
 
     private fun updateReading(r: BatteryReading?) {

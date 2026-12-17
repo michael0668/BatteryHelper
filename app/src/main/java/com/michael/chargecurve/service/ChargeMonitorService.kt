@@ -21,6 +21,7 @@ import com.michael.chargecurve.R
 import com.michael.chargecurve.battery.BatteryReader
 import com.michael.chargecurve.battery.BatteryReading
 import com.michael.chargecurve.data.AppUsage
+import com.michael.chargecurve.data.AppUsageStat
 import com.michael.chargecurve.data.ChargeDatabase
 import com.michael.chargecurve.data.Sample
 import com.michael.chargecurve.data.Session
@@ -98,8 +99,8 @@ class ChargeMonitorService : Service() {
         private val _chargeStats = MutableStateFlow(ChargeStats())
         val chargeStats: StateFlow<ChargeStats> = _chargeStats
 
-        private val _appUsage = MutableStateFlow<Map<String, Long>>(emptyMap())
-        val appUsage: StateFlow<Map<String, Long>> = _appUsage
+        private val _appUsage = MutableStateFlow<Map<String, AppUsageStat>>(emptyMap())
+        val appUsage: StateFlow<Map<String, AppUsageStat>> = _appUsage
 
         fun start(context: Context) {
             val intent = Intent(context, ChargeMonitorService::class.java)
@@ -119,7 +120,7 @@ class ChargeMonitorService : Service() {
     private var previousMode: PowerMode? = null
     private var lastSampleTime = 0L
     private var lastThrottleTime = 0L
-    private val appUsageSec = mutableMapOf<String, Long>()
+    private val appUsageStats = mutableMapOf<String, AppUsageStat>()
     // 前台应用事件追踪状态（UsageStats 事件精确计时）
     private var fgPkg: String? = null
     private var fgStartTime = 0L
@@ -241,7 +242,7 @@ class ChargeMonitorService : Service() {
                 PowerMode.DISCHARGING -> {
                     _dischargeBuffer.value = emptyList()
                     _dischargeStats.value = DischargeStats()
-                    appUsageSec.clear()
+                    appUsageStats.clear()
                     _appUsage.value = emptyMap()
                 }
                 PowerMode.PLUGGED_IDLE -> Unit
@@ -456,6 +457,13 @@ class ChargeMonitorService : Service() {
             return
         }
         val deltas = mutableMapOf<String, Long>()
+        val intervals = mutableListOf<Triple<String, Long, Long>>()
+        fun addInterval(pkg: String, start: Long, end: Long) {
+            if (end > start) {
+                deltas[pkg] = (deltas[pkg] ?: 0L) + (end - start)
+                intervals.add(Triple(pkg, start, end))
+            }
+        }
         try {
             val events = usageStatsManager.queryEvents(fgLastQueryTime, now)
             val e = UsageEvents.Event()
@@ -465,18 +473,14 @@ class ChargeMonitorService : Service() {
                 when (e.eventType) {
                     UsageEvents.Event.MOVE_TO_FOREGROUND -> {
                         val cur = fgPkg
-                        if (cur != null && ts > fgStartTime) {
-                            deltas[cur] = (deltas[cur] ?: 0L) + (ts - fgStartTime)
-                        }
+                        if (cur != null) addInterval(cur, fgStartTime, ts)
                         fgPkg = e.packageName
                         fgStartTime = ts
                     }
                     UsageEvents.Event.MOVE_TO_BACKGROUND -> {
                         val cur = fgPkg
                         if (cur != null && cur == e.packageName) {
-                            if (ts > fgStartTime) {
-                                deltas[cur] = (deltas[cur] ?: 0L) + (ts - fgStartTime)
-                            }
+                            addInterval(cur, fgStartTime, ts)
                             fgPkg = null
                             fgStartTime = ts
                         }
@@ -488,28 +492,58 @@ class ChargeMonitorService : Service() {
         // 区间末尾仍在当前前台应用
         val cur = fgPkg
         if (cur != null && now > fgStartTime) {
-            deltas[cur] = (deltas[cur] ?: 0L) + (now - fgStartTime)
+            addInterval(cur, fgStartTime, now)
             fgStartTime = now
         }
         fgLastQueryTime = now
+
+        // 用实际放电电流采样归因到各应用前台区间，计算各应用真实放电量
+        val mahDeltas = attributeUsageMah(intervals)
 
         // 毫秒累计取整到秒，余数保留到下次，避免每次取整丢秒
         for ((pkg, ms) in deltas) {
             val total = (pendingAppMs[pkg] ?: 0L) + ms
             val sec = total / 1000
             pendingAppMs[pkg] = total % 1000
-            if (sec > 0) addAppUsage(pkg, sec)
+            val mah = mahDeltas[pkg] ?: 0f
+            if (sec > 0 || mah > 0f) addAppUsage(pkg, sec, mah)
         }
     }
 
-    /** 累加某应用的前台时长（内存 + 当前会话数据库） */
-    private suspend fun addAppUsage(pkg: String, seconds: Long) {
-        appUsageSec[pkg] = (appUsageSec[pkg] ?: 0) + seconds
-        _appUsage.value = appUsageSec.toMap()
+    /** 将各应用的前台时间区间与当前放电会话的亮屏采样重叠，按实际电流累计 mAh */
+    private fun attributeUsageMah(intervals: List<Triple<String, Long, Long>>): Map<String, Float> {
+        if (intervals.isEmpty()) return emptyMap()
+        val samples = _dischargeBuffer.value
+        if (samples.isEmpty()) return emptyMap()
+        val result = mutableMapOf<String, Float>()
+        for ((pkg, start, end) in intervals) {
+            var mah = result[pkg] ?: 0f
+            for (s in samples) {
+                if (!s.screenOn) continue
+                val sEnd = s.timestamp
+                val sStart = sEnd - s.intervalMs
+                val overlapStart = maxOf(start, sStart)
+                val overlapEnd = minOf(end, sEnd)
+                if (overlapEnd > overlapStart) {
+                    mah += s.currentMa.toFloat() * (overlapEnd - overlapStart) / 3_600_000f
+                }
+            }
+            result[pkg] = mah
+        }
+        return result
+    }
+
+    /** 累加某应用的前台时长与放电量（内存 + 当前会话数据库） */
+    private suspend fun addAppUsage(pkg: String, seconds: Long, mah: Float) {
+        val old = appUsageStats[pkg] ?: AppUsageStat()
+        appUsageStats[pkg] = AppUsageStat(old.seconds + seconds, old.mah + mah)
+        _appUsage.value = appUsageStats.toMap()
         val sid = activeSessionId ?: return
-        val updated = db.appUsageDao().addSeconds(sid, pkg, seconds)
+        val updated = db.appUsageDao().addUsage(sid, pkg, seconds, mah)
         if (updated == 0) {
-            db.appUsageDao().insert(AppUsage(sessionId = sid, packageName = pkg, seconds = seconds))
+            db.appUsageDao().insert(
+                AppUsage(sessionId = sid, packageName = pkg, seconds = seconds, mah = mah)
+            )
         }
     }
 

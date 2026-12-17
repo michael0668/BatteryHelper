@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Session::class, Sample::class, AppUsage::class],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class ChargeDatabase : RoomDatabase() {
@@ -133,6 +133,13 @@ abstract class ChargeDatabase : RoomDatabase() {
             }
         }
 
+        /** 9→10：应用耗电记录增加放电量（mAh）字段，用于统计应用放电速度 */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_usage ADD COLUMN mah REAL NOT NULL DEFAULT 0")
+            }
+        }
+
         fun get(context: Context): ChargeDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -140,7 +147,7 @@ abstract class ChargeDatabase : RoomDatabase() {
                     ChargeDatabase::class.java,
                     "charge.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .fallbackToDestructiveMigration()
                     .build().also { INSTANCE = it }
             }
