@@ -17,7 +17,7 @@ data class BatteryReading(
     val powerMw: Int,
     val tempC: Float,
     val capacity: Int,
-    /** 系统电池状态是否为充电中（status=Charging/Full） */
+    /** 系统电池状态是否为充电中（仅 Charging；Full 表示已充满未充电，归入已插电未充电） */
     val charging: Boolean,
     val chargeFullMah: Int,
     /** 设计容量（mAh，出厂值），0 表示未知 */
@@ -111,8 +111,7 @@ object BatteryReader {
         // 不能把 ≤200 的原始值当作摄氏度，否则 19.0℃（原始值 190）会被误读成 190℃
         val tempC = if (abs(tempRaw) > 1000) tempRaw / 1000f else tempRaw / 10f
 
-        val charging = status.equals("Charging", ignoreCase = true) ||
-            status.equals("Full", ignoreCase = true)
+        val charging = status.equals("Charging", ignoreCase = true)
         val rawPower = voltageMv * currentMa / 1000
         val powerMw = if (charging) rawPower else -rawPower
         // 满容量：µAh 换算为 mAh
@@ -172,8 +171,7 @@ object BatteryReader {
 
         // 充电状态与充电器连接
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING
         val pluggedExtra = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val plugged = pluggedExtra != 0
         // 电池循环次数（Android 14+ 粘性广播提供，部分机型不支持）
