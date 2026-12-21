@@ -143,7 +143,7 @@ class LiveFragment : Fragment() {
             offSec = offSec,
             fullMah = fullMah,
             usage = usage.map { (pkg, stat) ->
-                BatteryUsageViewHelper.UsageItem(pkg, stat.seconds, stat.mah, stat.bgMah)
+                BatteryUsageViewHelper.UsageItem(pkg, stat.seconds, stat.mah, stat.bgMah, stat.bgSeconds)
             }
         )
 
