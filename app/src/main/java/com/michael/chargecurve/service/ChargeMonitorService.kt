@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.michael.chargecurve.R
 import com.michael.chargecurve.battery.BatteryReader
 import com.michael.chargecurve.battery.BatteryReading
+import com.michael.chargecurve.battery.BatteryStatsReader
 import com.michael.chargecurve.data.AppUsage
 import com.michael.chargecurve.data.AppUsageStat
 import com.michael.chargecurve.data.ChargeDatabase
@@ -64,6 +65,9 @@ class ChargeMonitorService : Service() {
 
         /** 通知刷新与前台应用采集的节流间隔 */
         private const val THROTTLE_INTERVAL_MS = 10_000L
+
+        /** 后台应用耗电（系统 BatteryStats）采集间隔 */
+        private const val BATTERY_STATS_INTERVAL_MS = 60_000L
 
         /** 内存缓冲保留的采样点数（1 小时 @1s） */
         const val BUFFER_SIZE = 3600
@@ -126,6 +130,13 @@ class ChargeMonitorService : Service() {
     private var fgStartTime = 0L
     private var fgLastQueryTime = 0L
     private val pendingAppMs = mutableMapOf<String, Long>()
+    // 后台应用耗电追踪状态（BatteryStats 按 UID 估算，取相邻快照差值）
+    private var backgroundStatsBaseline: Map<Int, Float>? = null
+    private var backgroundStatsBaselineTime = 0L
+    private var backgroundStatsBaselineOffMs = 0L
+    private var lastBackgroundStatsTime = 0L
+    private val fgMahSinceBaseline = mutableMapOf<String, Float>()
+    private val uidPackageCache = mutableMapOf<Int, String>()
     private var screenReceiverRegistered = false
 
     /** 监听亮灭屏与解锁，按设置触发/收起锁屏显示 */
@@ -244,6 +255,7 @@ class ChargeMonitorService : Service() {
                     _dischargeStats.value = DischargeStats()
                     appUsageStats.clear()
                     _appUsage.value = emptyMap()
+                    resetBackgroundTracking()
                 }
                 PowerMode.PLUGGED_IDLE -> Unit
             }
@@ -339,6 +351,7 @@ class ChargeMonitorService : Service() {
             lastThrottleTime = now
             if (!reading.charging && !reading.plugged) {
                 trackForegroundUsage(now)
+                trackBackgroundUsage(now)
             }
             updateNotification(reading)
         }
@@ -499,6 +512,12 @@ class ChargeMonitorService : Service() {
 
         // 用实际放电电流采样归因到各应用前台区间，计算各应用真实放电量
         val mahDeltas = attributeUsageMah(intervals)
+        // 记录本段前台放电量，用于从系统 BatteryStats 总耗电中扣除前台部分
+        for ((pkg, mah) in mahDeltas) {
+            if (mah > 0f) {
+                fgMahSinceBaseline[pkg] = (fgMahSinceBaseline[pkg] ?: 0f) + mah
+            }
+        }
 
         // 毫秒累计取整到秒，余数保留到下次，避免每次取整丢秒
         for ((pkg, ms) in deltas) {
@@ -536,13 +555,99 @@ class ChargeMonitorService : Service() {
     /** 累加某应用的前台时长与放电量（内存 + 当前会话数据库） */
     private suspend fun addAppUsage(pkg: String, seconds: Long, mah: Float) {
         val old = appUsageStats[pkg] ?: AppUsageStat()
-        appUsageStats[pkg] = AppUsageStat(old.seconds + seconds, old.mah + mah)
+        appUsageStats[pkg] = old.copy(seconds = old.seconds + seconds, mah = old.mah + mah)
         _appUsage.value = appUsageStats.toMap()
         val sid = activeSessionId ?: return
-        val updated = db.appUsageDao().addUsage(sid, pkg, seconds, mah)
+        val updated = db.appUsageDao().addUsage(sid, pkg, seconds, mah, 0f)
         if (updated == 0) {
             db.appUsageDao().insert(
                 AppUsage(sessionId = sid, packageName = pkg, seconds = seconds, mah = mah)
+            )
+        }
+    }
+
+    private fun resetBackgroundTracking() {
+        backgroundStatsBaseline = null
+        backgroundStatsBaselineTime = 0L
+        backgroundStatsBaselineOffMs = 0L
+        lastBackgroundStatsTime = 0L
+        fgMahSinceBaseline.clear()
+    }
+
+    /**
+     * 通过系统 BatteryStats 按 UID 估算的耗电差值补充后台应用耗电。
+     * 系统估算包含前后台，需扣除同一时间窗内已由前台电流归因的放电量，
+     * 剩余部分记为该应用的后台耗电。
+     */
+    private suspend fun trackBackgroundUsage(now: Long) {
+        if (lastBackgroundStatsTime == 0L) {
+            // 首次采集只建立基线，从下一次开始计算差值
+            backgroundStatsBaseline = BatteryStatsReader.readEstimatedPowerMah()
+            backgroundStatsBaselineTime = now
+            backgroundStatsBaselineOffMs = _dischargeStats.value.screenOffMs
+            lastBackgroundStatsTime = now
+            fgMahSinceBaseline.clear()
+            return
+        }
+        if (now - lastBackgroundStatsTime < BATTERY_STATS_INTERVAL_MS) return
+        val current = BatteryStatsReader.readEstimatedPowerMah()
+        lastBackgroundStatsTime = now
+        if (current == null) return
+        val baseline = backgroundStatsBaseline
+        backgroundStatsBaseline = current
+        if (baseline == null) {
+            backgroundStatsBaselineTime = now
+            backgroundStatsBaselineOffMs = _dischargeStats.value.screenOffMs
+            fgMahSinceBaseline.clear()
+            return
+        }
+        // 亮屏期间已把整机电流归因给前台应用，后台耗电只从息屏分摊，避免重复计入
+        val offDeltaMs = (_dischargeStats.value.screenOffMs - backgroundStatsBaselineOffMs)
+            .coerceAtLeast(0L)
+        val totalMs = (now - backgroundStatsBaselineTime).coerceAtLeast(1L)
+        val offRatio = (offDeltaMs.toFloat() / totalMs).coerceIn(0f, 1f)
+        backgroundStatsBaselineTime = now
+        backgroundStatsBaselineOffMs = _dischargeStats.value.screenOffMs
+        val pendingBg = mutableMapOf<String, Float>()
+        for ((uid, totalMah) in current) {
+            val prev = baseline[uid] ?: continue
+            val delta = totalMah - prev
+            if (delta <= 0f) continue
+            val pkg = packageForUid(uid) ?: continue
+            val fgMah = fgMahSinceBaseline[pkg] ?: 0f
+            val bgMah = (delta - fgMah) * offRatio
+            if (bgMah > 0.01f) pendingBg[pkg] = (pendingBg[pkg] ?: 0f) + bgMah
+        }
+        fgMahSinceBaseline.clear()
+        for ((pkg, bgMah) in pendingBg) {
+            addBackgroundUsage(pkg, bgMah)
+        }
+    }
+
+    /** UID 对应包名（共享 UID 取主包名），缓存查询结果 */
+    private fun packageForUid(uid: Int): String? {
+        uidPackageCache[uid]?.let { return it }
+        return try {
+            val pm = packageManager
+            val pkg = pm.getNameForUid(uid) ?: pm.getPackagesForUid(uid)?.firstOrNull()
+            if (pkg != null) uidPackageCache[uid] = pkg
+            pkg
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** 累加某应用的后台估算耗电（内存 + 当前会话数据库） */
+    private suspend fun addBackgroundUsage(pkg: String, mah: Float) {
+        if (mah <= 0f) return
+        val old = appUsageStats[pkg] ?: AppUsageStat()
+        appUsageStats[pkg] = old.copy(bgMah = old.bgMah + mah)
+        _appUsage.value = appUsageStats.toMap()
+        val sid = activeSessionId ?: return
+        val updated = db.appUsageDao().addUsage(sid, pkg, 0L, 0f, mah)
+        if (updated == 0) {
+            db.appUsageDao().insert(
+                AppUsage(sessionId = sid, packageName = pkg, seconds = 0L, mah = 0f, bgMah = mah)
             )
         }
     }

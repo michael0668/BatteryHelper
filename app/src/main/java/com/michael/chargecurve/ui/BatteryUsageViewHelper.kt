@@ -17,7 +17,8 @@ object BatteryUsageViewHelper {
     data class UsageItem(
         val packageName: String,
         val seconds: Long,
-        val mah: Float
+        val mah: Float,
+        val bgMah: Float = 0f
     )
 
     private data class RowData(
@@ -26,7 +27,8 @@ object BatteryUsageViewHelper {
         val mah: Float,
         val percent: Float,
         val speedMa: Float,
-        val isStandby: Boolean
+        val isStandby: Boolean,
+        val bgMah: Float = 0f
     )
 
     fun bind(
@@ -78,24 +80,30 @@ object BatteryUsageViewHelper {
             } catch (_: Exception) {
                 item.packageName
             }
-            val mah = if (item.mah > 0f) {
+            val fgMah = if (item.mah > 0f) {
                 item.mah
             } else if (fallbackDenom > 0) {
                 item.seconds.toFloat() / fallbackDenom * onMah
             } else {
                 0f
             }
+            val bgMah = item.bgMah.coerceAtLeast(0f)
+            // 应用耗电包含前台按电流归因的放电量与系统估算的后台放电量
+            val mah = fgMah + bgMah
             val percent = if (totalMah > 0f) (mah / totalMah * 100f).coerceIn(0f, 100f) else 0f
             val speedMa = if (item.seconds > 0) mah * 3600f / item.seconds else 0f
-            RowData(label, item.seconds, mah, percent, speedMa, false)
+            RowData(label, item.seconds, mah, percent, speedMa, false, bgMah)
         }
+        // 后台应用耗电已从息屏总耗电中分摊出来，息屏待机只保留剩余部分
+        val bgTotal = appRows.fold(0f) { acc, row -> acc + row.bgMah }
+        val standbyMah = (offMah - bgTotal).coerceAtLeast(0f)
         val standby = if (offMah > 0f) {
             RowData(
                 label = "息屏待机",
                 seconds = offSec,
-                mah = offMah,
-                percent = if (totalMah > 0f) offMah / totalMah * 100f else 0f,
-                speedMa = if (offSec > 0) offMah * 3600f / offSec else 0f,
+                mah = standbyMah,
+                percent = if (totalMah > 0f) standbyMah / totalMah * 100f else 0f,
+                speedMa = if (offSec > 0) standbyMah * 3600f / offSec else 0f,
                 isStandby = true
             )
         } else null
@@ -163,7 +171,7 @@ object BatteryUsageViewHelper {
         })
         container.addView(line1)
         container.addView(TextView(context).apply {
-            text = "前台时长 ${formatDuration(row.seconds)}"
+            text = rowDurationText(row)
             textSize = 11f
             setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
         })
@@ -196,21 +204,33 @@ object BatteryUsageViewHelper {
         })
         container.addView(line1)
         container.addView(TextView(context).apply {
-            text = if (row.isStandby) {
-                String.format(
-                    Locale.US, "%.1f mAh · %.0f%% · %s", row.mah, row.percent,
-                    formatDuration(row.seconds)
-                )
-            } else {
-                String.format(
-                    Locale.US, "%.1f mAh · %.0f%% · 前台 %s", row.mah, row.percent,
-                    formatDuration(row.seconds)
-                )
+            val suffix = when {
+                row.isStandby -> formatDuration(row.seconds)
+                row.bgMah > 0.05f && row.seconds > 0 -> "前台 ${formatDuration(row.seconds)} · 含后台"
+                row.bgMah > 0.05f -> "后台耗电"
+                else -> "前台 ${formatDuration(row.seconds)}"
             }
+            text = String.format(
+                Locale.US, "%.1f mAh · %.0f%% · %s", row.mah, row.percent, suffix
+            )
             textSize = 11f
             setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
         })
         return container
+    }
+
+    /** 应用行副标题：前台时长，存在后台耗电时补充展示后台放电量 */
+    private fun rowDurationText(row: RowData): String {
+        if (row.isStandby) return "息屏时长 ${formatDuration(row.seconds)}"
+        if (row.bgMah > 0.05f) {
+            val bgText = String.format(Locale.US, "%.1f mAh", row.bgMah)
+            return if (row.seconds > 0) {
+                "前台 ${formatDuration(row.seconds)} · 后台耗电 $bgText"
+            } else {
+                "后台耗电 $bgText"
+            }
+        }
+        return "前台时长 ${formatDuration(row.seconds)}"
     }
 
     private fun percentText(mah: Float, fullMah: Int): String {

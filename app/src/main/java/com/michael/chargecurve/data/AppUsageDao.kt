@@ -7,12 +7,19 @@ import androidx.room.Query
 @Dao
 interface AppUsageDao {
 
-    /** 累加已有记录的使用时长与放电量，返回影响行数 */
+    /** 累加已有记录的使用时长、前台放电量与后台放电量，返回影响行数 */
     @Query(
-        "UPDATE app_usage SET seconds = seconds + :deltaSeconds, mah = mah + :deltaMah " +
+        "UPDATE app_usage SET seconds = seconds + :deltaSeconds, mah = mah + :deltaMah, " +
+            "bgMah = bgMah + :deltaBgMah " +
             "WHERE sessionId = :sessionId AND packageName = :pkg"
     )
-    suspend fun addUsage(sessionId: Long, pkg: String, deltaSeconds: Long, deltaMah: Float): Int
+    suspend fun addUsage(
+        sessionId: Long,
+        pkg: String,
+        deltaSeconds: Long,
+        deltaMah: Float,
+        deltaBgMah: Float
+    ): Int
 
     @Insert
     suspend fun insert(usage: AppUsage)

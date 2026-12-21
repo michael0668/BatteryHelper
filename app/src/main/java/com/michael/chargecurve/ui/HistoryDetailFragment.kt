@@ -156,7 +156,7 @@ class HistoryDetailFragment : Fragment() {
             offSec = stats.dischargeOffSec,
             fullMah = resolveFullMah(stats, session),
             usage = usage.map {
-                BatteryUsageViewHelper.UsageItem(it.packageName, it.seconds, it.mah)
+                BatteryUsageViewHelper.UsageItem(it.packageName, it.seconds, it.mah, it.bgMah)
             }
         )
     }
