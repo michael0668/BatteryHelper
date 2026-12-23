@@ -23,6 +23,10 @@ interface SessionDao {
     @Query("SELECT * FROM sessions ORDER BY startTime DESC")
     fun observeAll(): Flow<List<Session>>
 
+    /** 按开始时间升序返回全部会话（导出备份使用） */
+    @Query("SELECT * FROM sessions ORDER BY startTime ASC")
+    suspend fun getAll(): List<Session>
+
     @Query("SELECT * FROM sessions WHERE id = :id")
     suspend fun getById(id: Long): Session?
 

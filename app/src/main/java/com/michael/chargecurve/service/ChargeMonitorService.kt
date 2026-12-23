@@ -27,6 +27,7 @@ import com.michael.chargecurve.data.ChargeDatabase
 import com.michael.chargecurve.data.Sample
 import com.michael.chargecurve.data.Session
 import com.michael.chargecurve.data.SettingsPrefs
+import com.michael.chargecurve.sync.WebDavBackupManager
 import com.michael.chargecurve.ui.LockScreenDisplayActivity
 import com.michael.chargecurve.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -184,6 +185,16 @@ class ChargeMonitorService : Service() {
             }
             startSampling()
         }
+        // 定时 WebDAV 自动备份检查（频率为手动或每次会话结束时直接跳过）
+        scope.launch {
+            while (isActive) {
+                try {
+                    WebDavBackupManager.autoBackupIfDue(this@ChargeMonitorService)
+                } catch (_: Exception) {
+                }
+                delay(60_000L)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -244,6 +255,16 @@ class ChargeMonitorService : Service() {
                 finishActiveSession(
                     markFullCharge = previousMode == PowerMode.CHARGING && mode == PowerMode.PLUGGED_IDLE
                 )
+                // 若配置了“每次会话结束”备份，在新会话开始前异步触发
+                scope.launch {
+                    try {
+                        WebDavBackupManager.autoBackupIfDue(
+                            this@ChargeMonitorService,
+                            sessionEnded = true
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
             }
             when (mode) {
                 PowerMode.CHARGING -> {

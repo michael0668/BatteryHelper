@@ -10,15 +10,29 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import com.michael.chargecurve.R
+import com.michael.chargecurve.data.ChargeDatabase
 import com.michael.chargecurve.data.SettingsPrefs
+import com.michael.chargecurve.data.WebDavConfig
 import com.michael.chargecurve.databinding.FragmentSettingsBinding
+import com.michael.chargecurve.sync.HistoryBackup
+import com.michael.chargecurve.sync.WebDavBackupManager
+import com.michael.chargecurve.sync.WebDavClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** 设置页：采样频率配置 */
 class SettingsFragment : Fragment() {
 
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
+    private var webdavBusy = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -79,6 +93,7 @@ class SettingsFragment : Fragment() {
         }
 
         setupLockDisplaySettings()
+        setupWebdavSettings()
     }
 
     override fun onResume() {
@@ -193,6 +208,155 @@ class SettingsFragment : Fragment() {
             startActivity(intent)
         } catch (_: Exception) {
             startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION))
+        }
+    }
+
+    /** WebDAV 配置与历史记录备份/恢复 */
+    private fun setupWebdavSettings() {
+        val ctx = requireContext()
+        val config = SettingsPrefs.getWebDavConfig(ctx)
+        binding.etWebdavName.setText(config.name)
+        binding.etWebdavUrl.setText(config.url)
+        binding.etWebdavUser.setText(config.username)
+        binding.etWebdavPassword.setText(config.password)
+        binding.etWebdavPath.setText(config.storagePath.ifBlank { "BatteryHelper" })
+        updateWebdavFrequencyButton()
+        val lastBackup = SettingsPrefs.getWebDavLastBackupTime(ctx)
+        if (lastBackup > 0L) {
+            binding.tvWebdavStatus.text = "上次备份：${formatTime(lastBackup)}"
+        }
+        binding.btnWebdavFrequency.setOnClickListener { showWebdavFrequencyDialog() }
+
+        binding.btnWebdavSave.setOnClickListener {
+            val saved = readWebdavConfig(showError = true) ?: return@setOnClickListener
+            SettingsPrefs.setWebDavConfig(requireContext(), saved)
+            binding.tvWebdavStatus.text = "配置已保存：${saved.name}"
+            Toast.makeText(requireContext(), "配置已保存", Toast.LENGTH_SHORT).show()
+        }
+        binding.btnWebdavTest.setOnClickListener {
+            runWebdavTask("测试连接") { cfg, _ ->
+                WebDavClient(cfg).testConnection()
+                "连接成功"
+            }
+        }
+        binding.btnWebdavBackup.setOnClickListener {
+            runWebdavTask("备份历史记录") { cfg, appContext ->
+                val backup = WebDavBackupManager.performBackup(appContext, cfg)
+                "备份成功：${backup.sessionCount} 条会话，${formatSize(backup.bytes.size)}"
+            }
+        }
+        binding.btnWebdavRestore.setOnClickListener {
+            runWebdavTask("恢复历史记录") { cfg, appContext ->
+                val client = WebDavClient(cfg)
+                val data = client.download(cfg.storagePath, HistoryBackup.FILE_NAME)
+                    ?: throw IOException("云端未找到备份文件")
+                val db = ChargeDatabase.get(appContext)
+                val result = HistoryBackup.restore(db, data)
+                "恢复完成：新增 ${result.added} 条，跳过 ${result.skipped} 条"
+            }
+        }
+    }
+
+    private fun readWebdavConfig(showError: Boolean): WebDavConfig? {
+        val name = binding.etWebdavName.text?.toString()?.trim().orEmpty().ifEmpty { "WebDAV" }
+        val url = binding.etWebdavUrl.text?.toString()?.trim().orEmpty()
+        val username = binding.etWebdavUser.text?.toString()?.trim().orEmpty()
+        val password = binding.etWebdavPassword.text?.toString().orEmpty()
+        val path = binding.etWebdavPath.text?.toString()?.trim().orEmpty()
+            .trim('/').ifEmpty { "BatteryHelper" }
+        val error = when {
+            !url.startsWith("https://") -> "服务器 URL 需以 https:// 开头"
+            username.isEmpty() -> "请填写用户名"
+            password.isEmpty() -> "请填写密码"
+            else -> null
+        }
+        if (error != null) {
+            if (showError) {
+                binding.tvWebdavStatus.text = error
+                Toast.makeText(requireContext(), error, Toast.LENGTH_SHORT).show()
+            }
+            return null
+        }
+        return WebDavConfig(name, url, username, password, path)
+    }
+
+    private fun runWebdavTask(
+        actionName: String,
+        task: suspend (WebDavConfig, android.content.Context) -> String
+    ) {
+        if (webdavBusy) return
+        val config = readWebdavConfig(showError = true) ?: return
+        val appContext = requireContext().applicationContext
+        SettingsPrefs.setWebDavConfig(appContext, config)
+        webdavBusy = true
+        setWebdavButtonsEnabled(false)
+        binding.tvWebdavStatus.text = "${actionName}中…"
+        viewLifecycleOwner.lifecycleScope.launch {
+            val message = try {
+                withContext(Dispatchers.IO) { task(config, appContext) }
+            } catch (e: Exception) {
+                "${actionName}失败：${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                webdavBusy = false
+            }
+            if (_binding == null) return@launch
+            setWebdavButtonsEnabled(true)
+            binding.tvWebdavStatus.text = message
+            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun setWebdavButtonsEnabled(enabled: Boolean) {
+        binding.btnWebdavSave.isEnabled = enabled
+        binding.btnWebdavTest.isEnabled = enabled
+        binding.btnWebdavBackup.isEnabled = enabled
+        binding.btnWebdavRestore.isEnabled = enabled
+    }
+
+    private val webdavFrequencyOptions = listOf(
+        SettingsPrefs.WEBDAV_FREQ_MANUAL to "仅手动",
+        SettingsPrefs.WEBDAV_FREQ_SESSION_END to "每次会话结束",
+        SettingsPrefs.WEBDAV_FREQ_1_HOUR to "每小时",
+        SettingsPrefs.WEBDAV_FREQ_6_HOURS to "每 6 小时",
+        SettingsPrefs.WEBDAV_FREQ_12_HOURS to "每 12 小时",
+        SettingsPrefs.WEBDAV_FREQ_DAILY to "每天",
+        SettingsPrefs.WEBDAV_FREQ_3_DAYS to "每 3 天",
+        SettingsPrefs.WEBDAV_FREQ_WEEKLY to "每周"
+    )
+
+    private fun updateWebdavFrequencyButton() {
+        val current = SettingsPrefs.getWebDavBackupFrequency(requireContext())
+        val label = webdavFrequencyOptions.firstOrNull { it.first == current }?.second ?: "仅手动"
+        binding.btnWebdavFrequency.text = "备份频率：$label"
+    }
+
+    private fun showWebdavFrequencyDialog() {
+        val current = SettingsPrefs.getWebDavBackupFrequency(requireContext())
+        val labels = webdavFrequencyOptions.map { it.second }.toTypedArray()
+        val checked = webdavFrequencyOptions.indexOfFirst { it.first == current }.coerceAtLeast(0)
+        AlertDialog.Builder(requireContext())
+            .setTitle("备份频率")
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                SettingsPrefs.setWebDavBackupFrequency(
+                    requireContext(),
+                    webdavFrequencyOptions[which].first
+                )
+                updateWebdavFrequencyButton()
+                dialog.dismiss()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun formatTime(ms: Long): String {
+        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(ms))
+    }
+
+    private fun formatSize(bytes: Int): String {
+        return if (bytes >= 1024 * 1024) {
+            String.format(Locale.US, "%.2f MB", bytes / 1048576.0)
+        } else {
+            String.format(Locale.US, "%.1f KB", bytes / 1024.0)
         }
     }
 

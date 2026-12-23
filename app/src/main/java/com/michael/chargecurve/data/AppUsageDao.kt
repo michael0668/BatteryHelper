@@ -25,6 +25,9 @@ interface AppUsageDao {
     @Insert
     suspend fun insert(usage: AppUsage)
 
+    @Insert
+    suspend fun insertAll(usages: List<AppUsage>)
+
     /** 某会话的应用使用记录，按放电量与使用时长降序 */
     @Query("SELECT * FROM app_usage WHERE sessionId = :sessionId ORDER BY mah DESC, seconds DESC")
     suspend fun getBySession(sessionId: Long): List<AppUsage>

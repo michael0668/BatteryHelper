@@ -12,6 +12,23 @@ object SettingsPrefs {
     private const val KEY_LOCK_DISPLAY_TRIGGER = "lock_display_trigger"
     private const val KEY_LOCK_DISPLAY_ITEMS = "lock_display_items"
     private const val KEY_LOCK_DISPLAY_DIM_AFTER = "lock_display_dim_after"
+    private const val KEY_WEBDAV_NAME = "webdav_name"
+    private const val KEY_WEBDAV_URL = "webdav_url"
+    private const val KEY_WEBDAV_USERNAME = "webdav_username"
+    private const val KEY_WEBDAV_PASSWORD = "webdav_password"
+    private const val KEY_WEBDAV_PATH = "webdav_path"
+    private const val KEY_WEBDAV_FREQUENCY = "webdav_frequency"
+    private const val KEY_WEBDAV_LAST_BACKUP = "webdav_last_backup"
+    private const val KEY_WEBDAV_LAST_ATTEMPT = "webdav_last_attempt"
+
+    const val WEBDAV_FREQ_MANUAL = 0L
+    const val WEBDAV_FREQ_SESSION_END = -1L
+    const val WEBDAV_FREQ_1_HOUR = 60L * 60 * 1000
+    const val WEBDAV_FREQ_6_HOURS = 6 * WEBDAV_FREQ_1_HOUR
+    const val WEBDAV_FREQ_12_HOURS = 12 * WEBDAV_FREQ_1_HOUR
+    const val WEBDAV_FREQ_DAILY = 24 * WEBDAV_FREQ_1_HOUR
+    const val WEBDAV_FREQ_3_DAYS = 3 * WEBDAV_FREQ_DAILY
+    const val WEBDAV_FREQ_WEEKLY = 7 * WEBDAV_FREQ_DAILY
 
     const val DEFAULT_SCREEN_ON_MS = 1000L
     const val DEFAULT_SCREEN_OFF_MS = 5000L
@@ -125,5 +142,56 @@ object SettingsPrefs {
     fun setLockDisplayDimAfter(context: Context, ms: Long) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putLong(KEY_LOCK_DISPLAY_DIM_AFTER, ms).apply()
+    }
+
+    /** WebDAV 备份配置 */
+    fun getWebDavConfig(context: Context): WebDavConfig {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return WebDavConfig(
+            name = prefs.getString(KEY_WEBDAV_NAME, "") ?: "",
+            url = prefs.getString(KEY_WEBDAV_URL, "") ?: "",
+            username = prefs.getString(KEY_WEBDAV_USERNAME, "") ?: "",
+            password = prefs.getString(KEY_WEBDAV_PASSWORD, "") ?: "",
+            storagePath = prefs.getString(KEY_WEBDAV_PATH, "BatteryHelper") ?: "BatteryHelper"
+        )
+    }
+
+    fun setWebDavConfig(context: Context, config: WebDavConfig) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_WEBDAV_NAME, config.name)
+            .putString(KEY_WEBDAV_URL, config.url)
+            .putString(KEY_WEBDAV_USERNAME, config.username)
+            .putString(KEY_WEBDAV_PASSWORD, config.password)
+            .putString(KEY_WEBDAV_PATH, config.storagePath)
+            .apply()
+    }
+
+    /** WebDAV 自动备份频率：0 手动，-1 每次会话结束，正数为间隔毫秒 */
+    fun getWebDavBackupFrequency(context: Context): Long =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_WEBDAV_FREQUENCY, WEBDAV_FREQ_MANUAL)
+
+    fun setWebDavBackupFrequency(context: Context, frequency: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_WEBDAV_FREQUENCY, frequency).apply()
+    }
+
+    fun getWebDavLastBackupTime(context: Context): Long =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_WEBDAV_LAST_BACKUP, 0L)
+
+    fun setWebDavLastBackupTime(context: Context, time: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_WEBDAV_LAST_BACKUP, time).apply()
+    }
+
+    fun getWebDavLastAttemptTime(context: Context): Long =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_WEBDAV_LAST_ATTEMPT, 0L)
+
+    fun setWebDavLastAttemptTime(context: Context, time: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_WEBDAV_LAST_ATTEMPT, time).apply()
     }
 }

@@ -11,6 +11,9 @@ interface SampleDao {
     @Insert
     suspend fun insert(sample: Sample): Long
 
+    @Insert
+    suspend fun insertAll(samples: List<Sample>)
+
     /** 按时间升序返回某会话全部采样点（历史曲线） */
     @Query("SELECT * FROM samples WHERE sessionId = :sessionId ORDER BY timestamp ASC")
     suspend fun getBySession(sessionId: Long): List<Sample>
